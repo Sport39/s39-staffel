@@ -48,6 +48,49 @@
             ]
           }
         },
+        "availMode": {
+          "type": "selectBox",
+          "required": false,
+          "label": "Lieferzeit nach Lager Sport39 automatisch setzen",
+          "options": {
+            "defaultValue": "aus",
+            "selectBoxValues": [
+              { "value": "aus", "caption": "Aus" },
+              { "value": "pruefen", "caption": "Nur pruefen (nichts aendern, nur Protokoll)" },
+              { "value": "umstellen", "caption": "Umstellen" }
+            ]
+          }
+        },
+        "availOwnWarehouseId": {
+          "type": "text",
+          "required": false,
+          "label": "Lager-ID des eigenen Lagers (Lager Sport39 = 104)",
+          "options": { "defaultValue": "104" }
+        },
+        "availOwnId": {
+          "type": "text",
+          "required": false,
+          "label": "Verfuegbarkeit bei eigenem Bestand (Sofort, 1-5 Werktage)",
+          "options": { "defaultValue": "1" }
+        },
+        "availSupplierId": {
+          "type": "text",
+          "required": false,
+          "label": "Verfuegbarkeit ohne eigenen Bestand und fuer bedruckte Artikel (3-21 Werktage)",
+          "options": { "defaultValue": "2" }
+        },
+        "availTeamshopCategoryIds": {
+          "type": "text",
+          "required": false,
+          "label": "Kategorien mit bedruckten Artikeln (immer 3-21 Werktage, inkl. Unterkategorien, kommagetrennt)",
+          "options": { "defaultValue": "199" }
+        },
+        "availPagesPerRun": {
+          "type": "text",
+          "required": false,
+          "label": "Bestandsseiten (je 500 Zeilen) pro Lauf",
+          "options": { "defaultValue": "20" }
+        },
         "log": {
           "type": "selectBox",
           "required": false,

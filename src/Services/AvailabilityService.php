@@ -1,0 +1,371 @@
+<?php
+
+namespace S39Staffel\Services;
+
+use Plenty\Modules\Authorization\Services\AuthHelper;
+use Plenty\Modules\Category\Contracts\CategoryRepositoryContract;
+use Plenty\Modules\Item\Variation\Contracts\VariationRepositoryContract;
+use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
+use Plenty\Modules\StockManagement\Stock\Contracts\StockRepositoryContract;
+use Plenty\Plugin\ConfigRepository;
+use Plenty\Plugin\Log\Loggable;
+
+/**
+ * Lieferzeit nach eigenem Lager.
+ *
+ * Regel (Vorgabe Tobias, 27./28.11.2026):
+ *  - Netto-Bestand im eigenen Lager (Lager Sport39) > 0  -> Verfuegbarkeit 1 (Sofort, 1-5 Werktage)
+ *  - sonst (nur Herstellerlager oder gar kein Bestand)  -> Verfuegbarkeit 2 (3-21 Werktage)
+ *  - Bedruckte Artikel (Teamshop-Kategorien) immer      -> Verfuegbarkeit 2
+ *  - Varianten mit einer anderen Verfuegbarkeit als 1 oder 2 werden nicht angefasst.
+ *
+ * Ablauf:
+ *  - Taeglich ein Volllauf ueber alle Bestandszeilen (faengt auch Varianten,
+ *    deren Verfuegbarkeit von Hand oder per Import umgestellt wurde).
+ *  - Alle 15 Minuten ein Lauf ueber die Bestandszeilen, die sich seit dem
+ *    letzten Lauf geaendert haben.
+ *  - Jeder Lauf ist begrenzt (Seiten je Lauf); der Stand liegt im
+ *    Plugin-Speicher, der naechste Lauf macht dort weiter.
+ */
+class AvailabilityService
+{
+    use Loggable;
+
+    const PLUGIN = 'S39Staffel';
+    const STATE_KEY = 'verfuegbarkeit/stand.json';
+    const PER_PAGE = 500;
+
+    /** @var array<int,bool>|null */
+    private $teamshopCats = null;
+
+    /** @var array<int,bool> Hauptvarianten-Cache: Hauptvariante -> Teamshop ja/nein */
+    private $mainTeamshop = [];
+
+    /** @var array Zaehler fuer das Protokoll */
+    private $stats = [];
+
+    private $config;
+    private $stock;
+    private $variations;
+    private $categories;
+    private $storage;
+    private $auth;
+
+    public function __construct(
+        ConfigRepository $config,
+        StockRepositoryContract $stock,
+        VariationRepositoryContract $variations,
+        CategoryRepositoryContract $categories,
+        StorageRepositoryContract $storage,
+        AuthHelper $auth
+    ) {
+        $this->config = $config;
+        $this->stock = $stock;
+        $this->variations = $variations;
+        $this->categories = $categories;
+        $this->storage = $storage;
+        $this->auth = $auth;
+    }
+
+    /* ---------------- Konfiguration ---------------- */
+
+    private function cfg(string $key, $default = null)
+    {
+        $v = $this->config->get('S39Staffel.settings.' . $key);
+        if ($v === null || $v === '') {
+            $v = $this->config->get('S39Staffel.' . $key);
+        }
+        return ($v === null || $v === '') ? $default : $v;
+    }
+
+    /** @return string aus | pruefen | umstellen */
+    public function mode(): string
+    {
+        $m = (string)$this->cfg('availMode', 'aus');
+        return in_array($m, ['aus', 'pruefen', 'umstellen'], true) ? $m : 'aus';
+    }
+
+    private function ownWarehouse(): int
+    {
+        return (int)$this->cfg('availOwnWarehouseId', 0);
+    }
+
+    private function availOwn(): int
+    {
+        return (int)$this->cfg('availOwnId', 1);
+    }
+
+    private function availSupplier(): int
+    {
+        return (int)$this->cfg('availSupplierId', 2);
+    }
+
+    private function maxPages(): int
+    {
+        return max(1, (int)$this->cfg('availPagesPerRun', 20));
+    }
+
+    /** @return int[] */
+    private function teamshopRoots(): array
+    {
+        $ids = [];
+        foreach (explode(',', (string)$this->cfg('availTeamshopCategoryIds', '199')) as $p) {
+            $p = (int)trim($p);
+            if ($p > 0) {
+                $ids[] = $p;
+            }
+        }
+        return $ids;
+    }
+
+    /* ---------------- Einstiege (Cron) ---------------- */
+
+    /** Taeglich: Volllauf anstossen. */
+    public function startFull()
+    {
+        if ($this->mode() === 'aus' || $this->ownWarehouse() <= 0) {
+            return;
+        }
+        $state = $this->loadState();
+        $state['full'] = ['page' => 1, 'startedAt' => date('c')];
+        $this->saveState($state);
+        $this->run();
+    }
+
+    /** Alle 15 Minuten: Volllauf fortsetzen bzw. Aenderungen abarbeiten. */
+    public function run()
+    {
+        if ($this->mode() === 'aus' || $this->ownWarehouse() <= 0) {
+            return;
+        }
+        $this->stats = ['seiten' => 0, 'varianten' => 0, 'auf1' => 0, 'auf2' => 0, 'fehler' => 0];
+        $state = $this->loadState();
+
+        try {
+            $this->auth->processUnguarded(function () use (&$state) {
+                if (!isset($state['since']) && !isset($state['full'])) {
+                    // allererster Lauf: Volllauf
+                    $state['full'] = ['page' => 1, 'startedAt' => date('c')];
+                }
+                if (isset($state['full'])) {
+                    $this->runFull($state);
+                } else {
+                    $this->runDelta($state);
+                }
+            });
+        } catch (\Throwable $e) {
+            $this->stats['fehler']++;
+            $this->getLogger(self::PLUGIN)->error('S39Staffel::log.avail', [
+                'where' => 'run', 'message' => $e->getMessage(), 'file' => $e->getFile() . ':' . $e->getLine(),
+            ]);
+        }
+
+        $this->saveState($state);
+        $this->getLogger(self::PLUGIN)->info('S39Staffel::log.avail', [
+            'modus' => $this->mode(), 'stand' => $state, 'zahlen' => $this->stats,
+        ]);
+    }
+
+    /* ---------------- Laeufe ---------------- */
+
+    private function runFull(array &$state)
+    {
+        $page = (int)($state['full']['page'] ?? 1);
+        for ($i = 0; $i < $this->maxPages(); $i++) {
+            $this->stock->clearFilters();
+            $res = $this->stock->listStock(['variationId'], $page, self::PER_PAGE);
+            $this->stats['seiten']++;
+            $this->checkVariations($this->variationIds($res->getResult()));
+            if ($res->isLastPage()) {
+                // Volllauf fertig: Aenderungen ab Start des Volllaufs nachziehen
+                $state['since'] = $state['full']['startedAt'] ?? date('c');
+                unset($state['full'], $state['delta']);
+                return;
+            }
+            $page++;
+            $state['full']['page'] = $page;
+        }
+    }
+
+    private function runDelta(array &$state)
+    {
+        if (!isset($state['delta'])) {
+            $state['delta'] = ['from' => $state['since'], 'page' => 1, 'startedAt' => date('c')];
+        }
+        $page = (int)$state['delta']['page'];
+        for ($i = 0; $i < $this->maxPages(); $i++) {
+            $this->stock->clearFilters();
+            $this->stock->setFilters(['updatedAtFrom' => $state['delta']['from']]);
+            $res = $this->stock->listStock(['variationId'], $page, self::PER_PAGE);
+            $this->stats['seiten']++;
+            $this->checkVariations($this->variationIds($res->getResult()));
+            if ($res->isLastPage()) {
+                $state['since'] = $state['delta']['startedAt'];
+                unset($state['delta']);
+                return;
+            }
+            $page++;
+            $state['delta']['page'] = $page;
+        }
+    }
+
+    /* ---------------- Pruefung je Variante ---------------- */
+
+    /** @return int[] */
+    private function variationIds($rows): array
+    {
+        $ids = [];
+        foreach ($rows as $row) {
+            $vid = (int)(is_array($row) ? ($row['variationId'] ?? 0) : ($row->variationId ?? 0));
+            if ($vid > 0) {
+                $ids[$vid] = true;
+            }
+        }
+        return array_keys($ids);
+    }
+
+    /** @param int[] $ids */
+    private function checkVariations(array $ids)
+    {
+        foreach ($ids as $vid) {
+            try {
+                $this->checkVariation($vid);
+            } catch (\Throwable $e) {
+                $this->stats['fehler']++;
+                $this->getLogger(self::PLUGIN)->error('S39Staffel::log.avail', [
+                    'where' => 'variation', 'variationId' => $vid, 'message' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    private function checkVariation(int $vid)
+    {
+        $this->stats['varianten']++;
+        $var = $this->variations->show($vid, [], 'de');
+        $current = (int)$var->availability;
+        $own = $this->availOwn();
+        $supplier = $this->availSupplier();
+        if ($current !== $own && $current !== $supplier) {
+            return; // andere Verfuegbarkeit (Gutschein, Auslauf ...) nicht anfassen
+        }
+
+        $target = $this->ownNetStock($vid) > 0 ? $own : $supplier;
+        if ($target === $own && $this->isTeamshop($var)) {
+            $target = $supplier; // bedruckte Artikel immer 3-21 Werktage
+        }
+        if ($target === $current) {
+            return;
+        }
+
+        $this->stats[$target === $own ? 'auf1' : 'auf2']++;
+        $info = ['variationId' => $vid, 'itemId' => (int)$var->itemId, 'von' => $current, 'auf' => $target];
+        if ($this->mode() === 'umstellen') {
+            $this->variations->update(['availability' => $target], $vid);
+            $this->getLogger(self::PLUGIN)->info('S39Staffel::log.availSet', $info);
+        } else {
+            $this->getLogger(self::PLUGIN)->info('S39Staffel::log.availCheck', $info);
+        }
+    }
+
+    private function ownNetStock(int $vid): float
+    {
+        $this->stock->clearFilters();
+        $this->stock->setFilters(['variationId' => $vid]);
+        $res = $this->stock->listStockByWarehouseId($this->ownWarehouse(), ['stockNet'], 1, 5);
+        $sum = 0.0;
+        foreach ($res->getResult() as $row) {
+            $sum += (float)(is_array($row) ? ($row['stockNet'] ?? 0) : ($row->stockNet ?? 0));
+        }
+        return $sum;
+    }
+
+    /* ---------------- Teamshop (bedruckt) ---------------- */
+
+    private function isTeamshop($var): bool
+    {
+        $cats = $this->teamshopCategories();
+        if (empty($cats)) {
+            return false;
+        }
+        $mainId = (int)($var->mainVariationId ?: $var->id);
+        if (isset($this->mainTeamshop[$mainId])) {
+            return $this->mainTeamshop[$mainId];
+        }
+        $found = $this->hasTeamshopCategory((int)$var->id, $cats);
+        if (!$found && $mainId !== (int)$var->id) {
+            // Kategorien werden meist von der Hauptvariante geerbt
+            $found = $this->hasTeamshopCategory($mainId, $cats);
+        }
+        $this->mainTeamshop[$mainId] = $found;
+        return $found;
+    }
+
+    private function hasTeamshopCategory(int $vid, array $cats): bool
+    {
+        $v = $this->variations->show($vid, ['variationCategories'], 'de');
+        $list = $v->variationCategories ?? [];
+        if (is_object($list) && method_exists($list, 'all')) {
+            $list = $list->all();
+        }
+        if (!is_array($list)) {
+            $list = [];
+        }
+        foreach ($list as $vc) {
+            $cid = (int)(is_array($vc) ? ($vc['categoryId'] ?? 0) : ($vc->categoryId ?? 0));
+            if (isset($cats[$cid])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** @return array<int,bool> */
+    private function teamshopCategories(): array
+    {
+        if ($this->teamshopCats !== null) {
+            return $this->teamshopCats;
+        }
+        $this->teamshopCats = [];
+        $queue = $this->teamshopRoots();
+        while (!empty($queue)) {
+            $id = array_shift($queue);
+            if (isset($this->teamshopCats[$id])) {
+                continue;
+            }
+            $this->teamshopCats[$id] = true;
+            try {
+                foreach ($this->categories->getChildren($id, 'de') as $child) {
+                    $cid = (int)(is_array($child) ? ($child['id'] ?? 0) : ($child->id ?? 0));
+                    if ($cid > 0 && !isset($this->teamshopCats[$cid])) {
+                        $queue[] = $cid;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Kategorie ohne Kinder oder nicht lesbar
+            }
+        }
+        return $this->teamshopCats;
+    }
+
+    /* ---------------- Stand im Plugin-Speicher ---------------- */
+
+    private function loadState(): array
+    {
+        try {
+            if (!$this->storage->doesObjectExist(self::PLUGIN, self::STATE_KEY)) {
+                return [];
+            }
+            $obj = $this->storage->getObject(self::PLUGIN, self::STATE_KEY);
+            $data = json_decode((string)$obj->body, true);
+            return is_array($data) ? $data : [];
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    private function saveState(array $state)
+    {
+        $this->storage->uploadObject(self::PLUGIN, self::STATE_KEY, json_encode($state), false, ['content-type' => 'application/json']);
+    }
+}
