@@ -305,8 +305,9 @@ class AvailabilityService
     {
         $v = $this->variations->show($vid, ['variationCategories'], 'de');
         $list = $v->variationCategories ?? [];
-        if (is_object($list) && method_exists($list, 'all')) {
-            $list = $list->all();
+        if (is_object($list)) {
+            // Collection/Modelle in ein einfaches Array wandeln (method_exists ist in Plugins nicht erlaubt)
+            $list = json_decode(json_encode($list), true);
         }
         if (!is_array($list)) {
             $list = [];
