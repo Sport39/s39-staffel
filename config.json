@@ -55,9 +55,18 @@
           "options": {
             "defaultValue": "aus",
             "selectBoxValues": [
-              { "value": "aus", "caption": "Aus" },
-              { "value": "pruefen", "caption": "Nur pruefen (nichts aendern, nur Protokoll)" },
-              { "value": "umstellen", "caption": "Umstellen" }
+              {
+                "value": "aus",
+                "caption": "Aus"
+              },
+              {
+                "value": "pruefen",
+                "caption": "Nur pruefen (nichts aendern, nur Protokoll)"
+              },
+              {
+                "value": "umstellen",
+                "caption": "Umstellen"
+              }
             ]
           }
         },
@@ -65,31 +74,119 @@
           "type": "text",
           "required": false,
           "label": "Lager-ID des eigenen Lagers (Lager Sport39 = 104)",
-          "options": { "defaultValue": "104" }
+          "options": {
+            "defaultValue": "104"
+          }
         },
         "availOwnId": {
           "type": "text",
           "required": false,
           "label": "Verfuegbarkeit bei eigenem Bestand (Sofort, 1-5 Werktage)",
-          "options": { "defaultValue": "1" }
+          "options": {
+            "defaultValue": "1"
+          }
         },
         "availSupplierId": {
           "type": "text",
           "required": false,
           "label": "Verfuegbarkeit ohne eigenen Bestand und fuer bedruckte Artikel (3-21 Werktage)",
-          "options": { "defaultValue": "2" }
+          "options": {
+            "defaultValue": "2"
+          }
         },
         "availTeamshopCategoryIds": {
           "type": "text",
           "required": false,
           "label": "Kategorien mit bedruckten Artikeln (immer 3-21 Werktage, inkl. Unterkategorien, kommagetrennt)",
-          "options": { "defaultValue": "199" }
+          "options": {
+            "defaultValue": "199"
+          }
         },
         "availPagesPerRun": {
           "type": "text",
           "required": false,
           "label": "Bestandsseiten (je 500 Zeilen) pro Lauf",
-          "options": { "defaultValue": "20" }
+          "options": {
+            "defaultValue": "20"
+          }
+        },
+        "mpMode": {
+          "type": "selectBox",
+          "required": false,
+          "label": "Mitgliederpreis Shop (Punktspiel) automatisch pflegen",
+          "options": {
+            "defaultValue": "aus",
+            "selectBoxValues": [
+              {
+                "value": "aus",
+                "caption": "Aus"
+              },
+              {
+                "value": "pruefen",
+                "caption": "Nur pruefen (nichts aendern, nur Protokoll)"
+              },
+              {
+                "value": "umstellen",
+                "caption": "Umstellen"
+              }
+            ]
+          }
+        },
+        "mpSourcePriceId": {
+          "type": "text",
+          "required": false,
+          "label": "Verkaufspreis-ID Mitgliederpreis (Quelle, UVP x 0,8)",
+          "options": {
+            "defaultValue": "19"
+          }
+        },
+        "mpShopPriceId": {
+          "type": "text",
+          "required": false,
+          "label": "Verkaufspreis-ID Mitgliederpreis Shop (Ziel, nur Klasse Punktspiel, Herkunft Shop). Leer = Funktion aus",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "mpCompareClassId": {
+          "type": "text",
+          "required": false,
+          "label": "Kundenklasse fuer den Vergleichspreis (0 = Gast)",
+          "options": {
+            "defaultValue": "0"
+          }
+        },
+        "mpReferrerId": {
+          "type": "text",
+          "required": false,
+          "label": "Herkunft fuer den Vergleichspreis (1 = Mandant/Shop)",
+          "options": {
+            "defaultValue": "1"
+          }
+        },
+        "mpPlentyId": {
+          "type": "text",
+          "required": false,
+          "label": "Mandanten-ID (plentyId) fuer den Vergleichspreis. Leer = aktueller Mandant",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "mpCountryId": {
+          "type": "text",
+          "required": false,
+          "label": "Lieferland-ID fuer den Vergleichspreis (1 = Deutschland)",
+          "options": {
+            "defaultValue": "1"
+          }
+        },
+        "mpPagesPerRun": {
+          "type": "text",
+          "required": false,
+          "label": "Seiten (je 250 Preise) pro Lauf",
+          "options": {
+            "defaultValue": "10"
+          }
         },
         "log": {
           "type": "selectBox",
