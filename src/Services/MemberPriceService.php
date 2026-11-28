@@ -300,18 +300,7 @@ class MemberPriceService
     private function normalPrice(int $vid)
     {
         $c = $this->context();
-        /** @var SalesPriceSearchRequest $req */
-        $req = pluginApp(SalesPriceSearchRequest::class);
-        $req->variationId = $vid;
-        $req->accountId = 0;
-        $req->customerClassId = $c['classId'];
-        $req->countryId = $c['countryId'];
-        $req->currency = $c['currency'];
-        $req->plentyId = $c['plentyId'];
-        $req->quantity = 1;
-        $req->referrerId = $c['referrerId'];
-        $req->type = 'default';
-        $res = $this->search->search($req);
+        $res = $this->searchPrice($vid, $c['classId'], $c['referrerId'], $c['plentyId'], $c['countryId'], $c['currency']);
         if (!$res || !isset($res->price) || (float)$res->price <= 0) {
             return null;
         }
@@ -321,6 +310,40 @@ class MemberPriceService
             return null;
         }
         return (float)$res->price;
+    }
+
+    private function searchPrice(int $vid, int $classId, int $referrerId, int $plentyId, int $countryId, string $currency)
+    {
+        /** @var SalesPriceSearchRequest $req */
+        $req = pluginApp(SalesPriceSearchRequest::class);
+        $req->variationId = $vid;
+        $req->accountId = 0;
+        $req->accountType = 0;
+        $req->customerClassId = $classId;
+        $req->countryId = $countryId;
+        $req->currency = $currency;
+        $req->plentyId = $plentyId;
+        $req->quantity = 1;
+        $req->referrerId = $referrerId;
+        $req->type = 'default';
+        return $this->search->search($req);
+    }
+
+    /** Diagnose: verschiedene Suchparameter ausprobieren */
+    private function probe(int $vid): array
+    {
+        $c = $this->context();
+        $out = [];
+        foreach ([[$c['classId'], $c['plentyId']], [1, $c['plentyId']], [0, 0], [1, 0]] as $p) {
+            $key = 'klasse' . $p[0] . '_mandant' . $p[1];
+            try {
+                $r = $this->searchPrice($vid, (int)$p[0], $c['referrerId'], (int)$p[1], $c['countryId'], $c['currency']);
+                $out[$key] = $r ? json_decode(json_encode($r), true) : null;
+            } catch (\Throwable $e) {
+                $out[$key] = 'Fehler: ' . $e->getMessage();
+            }
+        }
+        return $out;
     }
 
     private function context(): array
@@ -365,6 +388,7 @@ class MemberPriceService
             return $out;
         }
         $out['entscheidung'] = $this->decide($vid, $member);
+        $out['suche'] = $this->probe($vid);
         $out['stand'] = $this->loadState();
         return $out;
     }
