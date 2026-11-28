@@ -64,8 +64,8 @@
         "availOwnWarehouseId": {
           "type": "text",
           "required": false,
-          "label": "Lager-ID des eigenen Lagers (Lager Sport39)",
-          "options": { "defaultValue": "" }
+          "label": "Lager-ID des eigenen Lagers (Lager Sport39 = 104)",
+          "options": { "defaultValue": "104" }
         },
         "availOwnId": {
           "type": "text",
