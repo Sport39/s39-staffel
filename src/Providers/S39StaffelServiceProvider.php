@@ -13,6 +13,9 @@ use S39Staffel\Listeners\AfterBasketItemChanged;
 use S39Staffel\Listeners\BeforeBasketItemChanged;
 use S39Staffel\Listeners\OrderCreatedListener;
 use Plenty\Modules\Order\Events\OrderCreated;
+use Plenty\Modules\Cron\Services\CronContainer;
+use S39Staffel\Crons\AvailabilityCron;
+use S39Staffel\Crons\AvailabilityFullCron;
 
 /**
  * Staffelpreise ueber alle Varianten (Groessen) eines Artikels.
@@ -31,8 +34,12 @@ class S39StaffelServiceProvider extends ServiceProvider
         $this->getApplication()->register(S39StaffelRouteServiceProvider::class);
     }
 
-    public function boot(Dispatcher $dispatcher)
+    public function boot(Dispatcher $dispatcher, CronContainer $cron)
     {
+        // Lieferzeit nach eigenem Lager (siehe AvailabilityService)
+        $cron->add(CronContainer::EVERY_FIFTEEN_MINUTES, AvailabilityCron::class);
+        $cron->add(CronContainer::DAILY, AvailabilityFullCron::class);
+
         $dispatcher->listen(BeforeBasketItemAdd::class, BeforeBasketItemChanged::class);
         $dispatcher->listen(BeforeBasketItemUpdate::class, BeforeBasketItemChanged::class);
         $dispatcher->listen(AfterBasketItemAdd::class, AfterBasketItemChanged::class);
