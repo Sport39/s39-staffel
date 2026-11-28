@@ -16,6 +16,7 @@ use Plenty\Modules\Order\Events\OrderCreated;
 use Plenty\Modules\Cron\Services\CronContainer;
 use S39Staffel\Crons\AvailabilityCron;
 use S39Staffel\Crons\AvailabilityFullCron;
+use S39Staffel\Crons\MemberPriceCron;
 
 /**
  * Staffelpreise ueber alle Varianten (Groessen) eines Artikels.
@@ -39,6 +40,9 @@ class S39StaffelServiceProvider extends ServiceProvider
         // Lieferzeit nach eigenem Lager (siehe AvailabilityService)
         $cron->add(CronContainer::EVERY_FIFTEEN_MINUTES, AvailabilityCron::class);
         $cron->add(CronContainer::DAILY, AvailabilityFullCron::class);
+
+        // Mitgliederpreis Shop (Punktspiel), siehe MemberPriceService
+        $cron->add(CronContainer::EVERY_FIFTEEN_MINUTES, MemberPriceCron::class);
 
         $dispatcher->listen(BeforeBasketItemAdd::class, BeforeBasketItemChanged::class);
         $dispatcher->listen(BeforeBasketItemUpdate::class, BeforeBasketItemChanged::class);

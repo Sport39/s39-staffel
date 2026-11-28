@@ -22,6 +22,7 @@ class S39StaffelRouteServiceProvider extends RouteServiceProvider
             $api->post('s39staffel/angebot', 'AngebotController@notify');
             $api->post('s39staffel/druck', 'DruckController@store');
             $api->get('s39staffel/druck', 'DruckController@show');
+            $api->get('s39staffel/mitgliederpreis', 'MemberPriceController@show');
         });
     }
 }
