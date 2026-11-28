@@ -347,6 +347,16 @@ class MemberPriceService
     /** Diagnose fuer /rest/s39staffel/mitgliederpreis?variationId=... (nur lesen) */
     public function diagnose(int $vid): array
     {
+        $out = [];
+        // Lesen der Verkaufspreise braucht Backend-Rechte (wie im Cron)
+        $this->auth->processUnguarded(function () use ($vid, &$out) {
+            $out = $this->diagnoseInner($vid);
+        });
+        return $out;
+    }
+
+    private function diagnoseInner(int $vid): array
+    {
         $out = ['modus' => $this->mode(), 'quelle' => $this->sourceId(), 'ziel' => $this->targetId(), 'kontext' => $this->context()];
         $member = $this->priceOf($this->sourceId(), $vid);
         if ($member === null) {
