@@ -139,34 +139,71 @@ class PunktspielService
         return (int)($c['parentCategoryId'] ?? 0);
     }
 
+    /** Details passend zu Sprache und Mandant (Name und Bild koennen je Mandant verschieden sein) */
+    private function detailFor(array $cat): array
+    {
+        $plentyId = (int)$this->cfg('psPlentyId', 59881);
+        $rows = $cat['details'] ?? [];
+        if (!isset($rows[0])) {
+            $rows = [$rows];
+        }
+        $best = [];
+        $score = -1;
+        foreach ($rows as $row) {
+            $row = $this->arr($row);
+            if (!$row) {
+                continue;
+            }
+            $sc = 0;
+            if ((int)($row['plentyId'] ?? 0) === $plentyId) {
+                $sc += 4;
+            }
+            if (($row['lang'] ?? '') === 'de') {
+                $sc += 2;
+            }
+            if (!empty($row['imagePath'])) {
+                $sc += 1;
+            }
+            if ($sc > $score) {
+                $score = $sc;
+                $best = $row;
+            }
+        }
+        return $best;
+    }
+
     private function children(int $id): array
     {
         $out = [];
-        foreach ($this->arr($this->categories->getChildren($id, 'de')) as $c) {
-            $c = $this->arr($c);
-            if (!isset($c['id'])) {
-                continue;
+        $page = 1;
+        do {
+            $res = $this->categories->search(null, $page, 250, ['details', 'clients'], ['parentId' => $id]);
+            $rows = $this->arr($res->getResult());
+            $last = count($rows) < 250;
+            foreach ($rows as $c) {
+                $c = $this->arr($c);
+                if (!isset($c['id'])) {
+                    continue;
+                }
+                $d = $this->detailFor($c);
+                $clients = [];
+                foreach (($c['clients'] ?? []) as $cl) {
+                    $cl = $this->arr($cl);
+                    $clients[] = (int)($cl['plentyId'] ?? 0);
+                }
+                $out[] = [
+                    'id' => (int)$c['id'],
+                    'name' => trim((string)($d['name'] ?? '')),
+                    'img' => (string)($d['imagePath'] ?? ''),
+                    'img2' => (string)($d['image2Path'] ?? ''),
+                    'linklist' => (string)($c['linklist'] ?? ''),
+                    'right' => (string)($c['right'] ?? ''),
+                    'sitemap' => (string)($c['sitemap'] ?? ''),
+                    'clients' => $clients,
+                ];
             }
-            // Vollstaendig laden: nur so sind Bild, Linkliste und Mandanten enthalten
-            $full = $this->arr($this->categories->get((int)$c['id'], 'de'));
-            $c = array_merge($c, $full);
-            $d = $this->detail($c);
-            $clients = [];
-            foreach (($c['clients'] ?? []) as $cl) {
-                $cl = $this->arr($cl);
-                $clients[] = (int)($cl['plentyId'] ?? 0);
-            }
-            $out[] = [
-                'id' => (int)$c['id'],
-                'name' => trim((string)($d['name'] ?? '')),
-                'img' => (string)($d['imagePath'] ?? ''),
-                'img2' => (string)($d['image2Path'] ?? ''),
-                'linklist' => (string)($c['linklist'] ?? ''),
-                'right' => (string)($c['right'] ?? ''),
-                'sitemap' => (string)($c['sitemap'] ?? ''),
-                'clients' => $clients,
-            ];
-        }
+            $page++;
+        } while (!$last && $page < 10);
         return $out;
     }
 
