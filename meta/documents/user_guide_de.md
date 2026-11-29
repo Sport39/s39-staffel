@@ -27,3 +27,10 @@ Läuft alle 15 Minuten seitenweise über alle Varianten mit VK 19, danach wieder
 Einstellungen: Modus (Aus / Nur prüfen / Umstellen), Verkaufspreis-ID Quelle (19) und Ziel (Mitgliederpreis Shop), Vergleichs-Kundenklasse (0 = Gast), Herkunft (1), Mandant, Lieferland, Seiten pro Lauf.
 
 Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
+
+## Punktspiel: Vereinswahl bei der Anmeldung
+
+- **Punktspiel-Anmeldung (Vereinswahl):** *Aus*, *Test* (nur die Test-Kontakt-IDs dürfen speichern) oder *An*.
+- Routen: `GET /rest/s39staffel/punktspiel/vereine` (Partnervereine aus den Teamshop-Kategorien, 6 Stunden zwischengespeichert, `?neu=1` lädt neu), `GET /rest/s39staffel/punktspiel` (Status des angemeldeten Kunden), `POST /rest/s39staffel/punktspiel` mit `verein` (Kategorie-ID oder `nicht`), `freitext`, `agb=1`.
+- Partnerverein gewählt: Kundenklasse wird *Punktspiel-Mitglied* (Mitgliederpreis). „Mein Verein ist nicht dabei“: Klasse *ohne Partnerverein* (nur Punkte). Die Klasse wird nur bei Kontakten in den eingestellten Klassen geändert (Standard 1 und 5), Teamsport und Verbandskunden bleiben unberührt.
+- Die Wahl steht im Plugin-Speicher (`punktspiel/kontakte/<Kontakt-ID>.json`) und zur Ansicht in den Kontakt-Eigenschaften 144 „Punktspiel Verein“ und 145 „Punktspiel Verein (Freitext)“.
