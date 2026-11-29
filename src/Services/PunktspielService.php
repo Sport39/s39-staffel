@@ -395,19 +395,19 @@ class PunktspielService
                     continue;
                 }
                 try {
-                    $values = [['lang' => 'de', 'value' => $val]];
                     if (!empty($rel[$pid])) {
-                        $this->relations->update((int)$rel[$pid], ['values' => $values]);
-                    } elseif ($val !== '') {
-                        $r = $this->arr($this->relations->create([
-                            'propertyId' => $pid,
-                            'type' => 'contact',
-                            'targetId' => $contactId,
-                            'values' => $values,
-                        ]));
-                        if (!empty($r['id'])) {
-                            $rel[$pid] = (int)$r['id'];
+                        try {
+                            $this->relations->delete((int)$rel[$pid]);
+                        } catch (\Throwable $e) {
                         }
+                        unset($rel[$pid]);
+                    }
+                    if ($val === '') {
+                        continue;
+                    }
+                    $id = $this->createRelation($pid, $contactId, $val, $err);
+                    if ($id > 0) {
+                        $rel[$pid] = $id;
                     }
                 } catch (\Throwable $e) {
                     $err[] = 'Eigenschaft ' . $pid . ': ' . $e->getMessage();
@@ -425,6 +425,33 @@ class PunktspielService
             'hinweise' => $err,
             'status' => $this->status($contactId, $newClass),
         ];
+    }
+
+    /** Legt die Eigenschaft am Kontakt an. Plenty akzeptiert je nach Version unterschiedliche Feldnamen. */
+    private function createRelation(int $pid, int $contactId, string $val, array &$err): int
+    {
+        $variants = [
+            ['relationTargetId' => $contactId, 'propertyId' => $pid, 'relationTypeIdentifier' => 'contact',
+                'relationValues' => [['lang' => 'de', 'value' => $val]]],
+            ['targetId' => $contactId, 'propertyId' => $pid, 'type' => 'contact',
+                'values' => [['lang' => 'de', 'value' => $val]]],
+            ['relationTargetId' => $contactId, 'propertyId' => $pid, 'relationTypeIdentifier' => 'contact',
+                'relationValues' => [['lang' => 'de', 'value' => $val, 'description' => '']]],
+        ];
+        $msgs = [];
+        foreach ($variants as $i => $data) {
+            try {
+                $r = $this->arr($this->relations->create($data));
+                if (!empty($r['id'])) {
+                    return (int)$r['id'];
+                }
+                $msgs[] = 'V' . ($i + 1) . ': keine ID';
+            } catch (\Throwable $e) {
+                $msgs[] = 'V' . ($i + 1) . ': ' . $e->getMessage();
+            }
+        }
+        $err[] = 'Eigenschaft ' . $pid . ': ' . implode(' | ', $msgs);
+        return 0;
     }
 
     /* ---------------- Speicher ---------------- */
