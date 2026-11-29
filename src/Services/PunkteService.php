@@ -449,14 +449,14 @@ class PunkteService
         $last = 0;
         $verlauf = [];
         usort($list, function ($a, $b) {
-            return strcmp($b->createdAt, $a->createdAt);
+            return $b->createdAt <=> $a->createdAt;
         });
         foreach ($list as $b) {
             if ($b->status === 'frei') {
                 $frei += $b->punkte;
             } elseif ($b->status === 'vorgemerkt') {
                 $vor += $b->punkte;
-                if ($naechste === '' || strcmp($b->freiAb, $naechste) < 0) {
+                if ($naechste === '' || $b->freiAb < $naechste) {
                     $naechste = $b->freiAb;
                 }
             }
