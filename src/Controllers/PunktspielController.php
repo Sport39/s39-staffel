@@ -31,12 +31,15 @@ class PunktspielController extends Controller
         }
     }
 
-    public function show(Response $response, ContactRepositoryContract $contacts, PunktspielService $service)
+    public function show(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service)
     {
         try {
             $c = $contacts->getContact();
             if (!($c instanceof Contact)) {
                 return $response->json(['angemeldetImShop' => false, 'modus' => $service->mode()]);
+            }
+            if ((string)$request->get('diag', '') === '1') {
+                return $response->json($service->diag((int)$c->id));
             }
             return $response->json(array_merge(['angemeldetImShop' => true], $service->status((int)$c->id, (int)$c->classId)));
         } catch (\Throwable $e) {

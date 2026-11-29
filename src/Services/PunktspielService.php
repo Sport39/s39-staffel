@@ -435,6 +435,37 @@ class PunktspielService
         ];
     }
 
+    /** Diagnose nur fuer Testkontakte: gespeicherte Relation-IDs und was Plenty dazu liefert. */
+    public function diag(int $contactId): array
+    {
+        if (!in_array($contactId, $this->ints('psTestContacts', '2450'), true)) {
+            return ['error' => 'nur Testkontakt'];
+        }
+        $s = $this->load($this->key($contactId));
+        $out = ['rel' => $s['rel'] ?? [], 'v1' => [], 'v2' => [], 'liste' => null];
+        $this->auth->processUnguarded(function () use ($contactId, $s, &$out) {
+            foreach (($s['rel'] ?? []) as $pid => $id) {
+                try {
+                    $out['v1'][$pid] = $this->arr($this->relationsV1->getRelation((int)$id));
+                } catch (\Throwable $e) {
+                    $out['v1'][$pid] = 'Fehler: ' . $e->getMessage();
+                }
+                try {
+                    $out['v2'][$pid] = $this->arr($this->relations->get((int)$id));
+                } catch (\Throwable $e) {
+                    $out['v2'][$pid] = 'Fehler: ' . $e->getMessage();
+                }
+            }
+            try {
+                $this->relationsV1->setFilters(['relationTargetId' => $contactId, 'relationTypeIdentifier' => 'contact']);
+                $out['liste'] = $this->arr($this->relationsV1->listRelations());
+            } catch (\Throwable $e) {
+                $out['liste'] = 'Fehler: ' . $e->getMessage();
+            }
+        });
+        return $out;
+    }
+
     /** Legt die Eigenschaft am Kontakt an. Plenty akzeptiert je nach Version unterschiedliche Feldnamen. */
     private function createRelation(int $pid, int $contactId, string $val, array &$err): int
     {
