@@ -1,0 +1,367 @@
+<?php
+
+namespace S39Staffel\Services;
+
+use Plenty\Modules\Authorization\Services\AuthHelper;
+use Plenty\Modules\Category\Contracts\CategoryRepositoryContract;
+use Plenty\Modules\Account\Contact\Contracts\ContactRepositoryContract as AccountContactRepository;
+use Plenty\Modules\Property\V2\Contracts\PropertyRelationRepositoryContract;
+use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
+use Plenty\Plugin\ConfigRepository;
+
+/**
+ * Punktspiel: Vereinswahl bei der Anmeldung.
+ * - Partnervereine = Unterkategorien der Teamshop-Kategorie (Buchstaben-Gruppen werden durchlaufen).
+ * - Partnerverein gewaehlt   -> Kundenklasse Punktspiel-Mitglied (Mitgliederpreis).
+ * - "Mein Verein ist nicht dabei" -> normale Klasse, nur Punkte. Vereinsname freiwillig.
+ * - Die Klasse wird nur geaendert, wenn der Kontakt in einer der erlaubten Klassen ist
+ *   (Teamsport, Verbandskunden usw. bleiben unberuehrt).
+ * - Gespeichert wird im Plugin-Speicher (punktspiel/kontakte/<id>.json) und zur Ansicht
+ *   im Backend in den Kontakt-Eigenschaften "Punktspiel Verein" und "Punktspiel Verein (Freitext)".
+ */
+class PunktspielService
+{
+    const PLUGIN = 'S39Staffel';
+    const LIST_KEY = 'punktspiel/vereine.json';
+    const LIST_TTL = 21600; // 6 Stunden
+    const AGB_VERSION = 'v3-2026-11-29';
+
+    private $config;
+    private $categories;
+    private $contacts;
+    private $relations;
+    private $storage;
+    private $auth;
+
+    public function __construct(
+        ConfigRepository $config,
+        CategoryRepositoryContract $categories,
+        AccountContactRepository $contacts,
+        PropertyRelationRepositoryContract $relations,
+        StorageRepositoryContract $storage,
+        AuthHelper $auth
+    ) {
+        $this->config = $config;
+        $this->categories = $categories;
+        $this->contacts = $contacts;
+        $this->relations = $relations;
+        $this->storage = $storage;
+        $this->auth = $auth;
+    }
+
+    /* ---------------- Konfiguration ---------------- */
+
+    private function cfg(string $key, $default = null)
+    {
+        $v = $this->config->get('S39Staffel.settings.' . $key);
+        if ($v === null || $v === '') {
+            $v = $this->config->get('S39Staffel.' . $key);
+        }
+        return ($v === null || $v === '') ? $default : $v;
+    }
+
+    /** aus | test | an */
+    public function mode(): string
+    {
+        $m = (string)$this->cfg('psMode', 'aus');
+        return in_array($m, ['aus', 'test', 'an'], true) ? $m : 'aus';
+    }
+
+    private function ints(string $key, string $default): array
+    {
+        $out = [];
+        foreach (explode(',', (string)$this->cfg($key, $default)) as $p) {
+            $p = (int)trim($p);
+            if ($p > 0) {
+                $out[] = $p;
+            }
+        }
+        return $out;
+    }
+
+    private function memberClass(): int
+    {
+        return (int)$this->cfg('psMemberClassId', 5);
+    }
+
+    private function normalClass(): int
+    {
+        return (int)$this->cfg('psNormalClassId', 1);
+    }
+
+    /** Darf dieser Kontakt jetzt speichern? */
+    public function allowed(int $contactId): bool
+    {
+        $m = $this->mode();
+        if ($m === 'an') {
+            return true;
+        }
+        if ($m === 'test') {
+            return in_array($contactId, $this->ints('psTestContacts', '2450'), true);
+        }
+        return false;
+    }
+
+    /* ---------------- Vereinsliste ---------------- */
+
+    private function arr($x): array
+    {
+        if (is_array($x)) {
+            return $x;
+        }
+        $a = json_decode(json_encode($x), true);
+        return is_array($a) ? $a : [];
+    }
+
+    private function detail(array $cat): array
+    {
+        $d = $cat['details'] ?? [];
+        if (isset($d[0]) && is_array($d[0])) {
+            foreach ($d as $row) {
+                if (($row['lang'] ?? '') === 'de') {
+                    return $row;
+                }
+            }
+            return $d[0];
+        }
+        return is_array($d) ? $d : [];
+    }
+
+    private function rootId(): int
+    {
+        $id = (int)$this->cfg('psTeamshopRootId', 0);
+        if ($id > 0) {
+            return $id;
+        }
+        // Fallback: Elternkategorie eines bekannten Teamshops (Aerzener Schwimmverein, 810)
+        $c = $this->arr($this->categories->get((int)$this->cfg('psTeamshopSampleId', 810), 'de'));
+        return (int)($c['parentCategoryId'] ?? 0);
+    }
+
+    private function children(int $id): array
+    {
+        $out = [];
+        foreach ($this->arr($this->categories->getChildren($id, 'de')) as $c) {
+            $c = $this->arr($c);
+            if (!isset($c['id'])) {
+                continue;
+            }
+            $d = $this->detail($c);
+            if (!isset($d['name'])) {
+                $full = $this->arr($this->categories->get((int)$c['id'], 'de'));
+                $c = array_merge($c, $full);
+                $d = $this->detail($c);
+            }
+            $out[] = ['id' => (int)$c['id'], 'name' => trim((string)($d['name'] ?? '')), 'img' => (string)($d['imagePath'] ?? ''),
+                'linklist' => (string)($c['linklist'] ?? 'Y'), 'right' => (string)($c['right'] ?? 'all')];
+        }
+        return $out;
+    }
+
+    private function buildList(): array
+    {
+        $root = $this->rootId();
+        $list = [];
+        if ($root <= 0) {
+            return $list;
+        }
+        foreach ($this->children($root) as $c) {
+            if ($c['name'] === '' || $c['right'] === 'customer') {
+                continue;
+            }
+            // Gruppen wie "A", "B", "0-9" durchlaufen
+            if (mb_strlen($c['name']) <= 3) {
+                foreach ($this->children($c['id']) as $v) {
+                    if ($v['name'] !== '' && $v['right'] !== 'customer') {
+                        $list[] = $v;
+                    }
+                }
+                continue;
+            }
+            $list[] = $c;
+        }
+        $out = [];
+        $seen = [];
+        foreach ($list as $v) {
+            if (isset($seen[$v['id']])) {
+                continue;
+            }
+            $seen[$v['id']] = true;
+            $img = $v['img'];
+            if ($img !== '' && strpos($img, 'http') !== 0 && strpos($img, '/') !== 0) {
+                $img = '/documents/' . $img;
+            }
+            $out[] = ['id' => $v['id'], 'name' => $v['name'], 'img' => $img];
+        }
+        usort($out, function ($a, $b) {
+            return strcasecmp($a['name'], $b['name']);
+        });
+        return $out;
+    }
+
+    public function vereine(bool $fresh = false): array
+    {
+        if (!$fresh) {
+            $c = $this->load(self::LIST_KEY);
+            if (isset($c['at'], $c['list']) && (time() - (int)$c['at']) < self::LIST_TTL && count($c['list']) > 0) {
+                return $c['list'];
+            }
+        }
+        $list = [];
+        $this->auth->processUnguarded(function () use (&$list) {
+            $list = $this->buildList();
+        });
+        if (count($list) > 0) {
+            $this->save(self::LIST_KEY, ['at' => time(), 'list' => $list]);
+        }
+        return $list;
+    }
+
+    private function findVerein(int $id)
+    {
+        foreach ($this->vereine() as $v) {
+            if ((int)$v['id'] === $id) {
+                return $v;
+            }
+        }
+        foreach ($this->vereine(true) as $v) {
+            if ((int)$v['id'] === $id) {
+                return $v;
+            }
+        }
+        return null;
+    }
+
+    /* ---------------- Status und Anmeldung ---------------- */
+
+    private function key(int $contactId): string
+    {
+        return 'punktspiel/kontakte/' . $contactId . '.json';
+    }
+
+    public function status(int $contactId, int $classId): array
+    {
+        $s = $this->load($this->key($contactId));
+        return [
+            'angemeldet' => !empty($s['seit']),
+            'seit' => $s['seit'] ?? null,
+            'verein' => isset($s['vereinId']) && (int)$s['vereinId'] > 0 ? ['id' => (int)$s['vereinId'], 'name' => (string)($s['vereinName'] ?? '')] : null,
+            'nichtDabei' => !empty($s['seit']) && empty($s['vereinId']),
+            'freitext' => (string)($s['freitext'] ?? ''),
+            'mitgliederpreis' => $classId === $this->memberClass(),
+            'klasseAenderbar' => in_array($classId, $this->ints('psAllowedClasses', '1,5'), true),
+            'modus' => $this->mode(),
+            'darfSpeichern' => $this->allowed($contactId),
+        ];
+    }
+
+    /**
+     * @param string|int $verein Kategorie-ID eines Partnervereins oder "nicht"
+     */
+    public function anmelden(int $contactId, int $classId, $verein, string $freitext): array
+    {
+        if (!$this->allowed($contactId)) {
+            return ['ok' => false, 'error' => 'Punktspiel ist noch nicht freigeschaltet.'];
+        }
+        $freitext = trim(mb_substr(strip_tags($freitext), 0, 120));
+        $vereinId = 0;
+        $vereinName = '';
+        if ((string)$verein !== 'nicht') {
+            $v = $this->findVerein((int)$verein);
+            if ($v === null) {
+                return ['ok' => false, 'error' => 'Verein nicht gefunden.'];
+            }
+            $vereinId = (int)$v['id'];
+            $vereinName = (string)$v['name'];
+            $freitext = '';
+        }
+
+        $s = $this->load($this->key($contactId));
+        $now = date('c');
+        $s['seit'] = $s['seit'] ?? $now;
+        $s['geaendert'] = $now;
+        $s['agb'] = self::AGB_VERSION;
+        $s['vereinId'] = $vereinId;
+        $s['vereinName'] = $vereinName;
+        $s['freitext'] = $freitext;
+        $s['verlauf'] = array_slice(array_merge($s['verlauf'] ?? [], [['am' => $now, 'vereinId' => $vereinId, 'freitext' => $freitext]]), -20);
+
+        // Kundenklasse
+        $newClass = $classId;
+        $klasse = 'unveraendert';
+        if (in_array($classId, $this->ints('psAllowedClasses', '1,5'), true)) {
+            $newClass = $vereinId > 0 ? $this->memberClass() : ($classId === $this->memberClass() ? $this->normalClass() : $classId);
+        }
+        $err = [];
+        $rel = $s['rel'] ?? [];
+        $this->auth->processUnguarded(function () use ($contactId, $classId, $newClass, &$klasse, &$err, &$rel, $vereinName, $vereinId, $freitext) {
+            if ($newClass !== $classId) {
+                try {
+                    $this->contacts->updateContact(['classId' => $newClass], $contactId);
+                    $klasse = $classId . ' -> ' . $newClass;
+                } catch (\Throwable $e) {
+                    $err[] = 'Klasse: ' . $e->getMessage();
+                }
+            }
+            $props = [
+                (int)$this->cfg('psPropVerein', 144) => $vereinId > 0 ? $vereinName : 'nicht dabei',
+                (int)$this->cfg('psPropFreitext', 145) => $freitext,
+            ];
+            foreach ($props as $pid => $val) {
+                if ($pid <= 0) {
+                    continue;
+                }
+                try {
+                    $values = [['lang' => 'de', 'value' => $val]];
+                    if (!empty($rel[$pid])) {
+                        $this->relations->update((int)$rel[$pid], ['values' => $values]);
+                    } elseif ($val !== '') {
+                        $r = $this->arr($this->relations->create([
+                            'propertyId' => $pid,
+                            'type' => 'contact',
+                            'targetId' => $contactId,
+                            'values' => $values,
+                        ]));
+                        if (!empty($r['id'])) {
+                            $rel[$pid] = (int)$r['id'];
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    $err[] = 'Eigenschaft ' . $pid . ': ' . $e->getMessage();
+                }
+            }
+        });
+        $s['rel'] = $rel;
+        $s['klasse'] = $newClass;
+        $this->save($this->key($contactId), $s);
+
+        return [
+            'ok' => true,
+            'mitgliederpreis' => $newClass === $this->memberClass(),
+            'klasse' => $klasse,
+            'hinweise' => $err,
+            'status' => $this->status($contactId, $newClass),
+        ];
+    }
+
+    /* ---------------- Speicher ---------------- */
+
+    private function load(string $key): array
+    {
+        try {
+            if (!$this->storage->doesObjectExist(self::PLUGIN, $key)) {
+                return [];
+            }
+            $obj = $this->storage->getObject(self::PLUGIN, $key);
+            $data = json_decode((string)$obj->body, true);
+            return is_array($data) ? $data : [];
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    private function save(string $key, array $data)
+    {
+        $this->storage->uploadObject(self::PLUGIN, $key, json_encode($data), false, ['content-type' => 'application/json']);
+    }
+}

@@ -188,6 +188,84 @@
             "defaultValue": "10"
           }
         },
+        "psMode": {
+          "type": "selectBox",
+          "required": false,
+          "label": "Punktspiel-Anmeldung (Vereinswahl)",
+          "options": {
+            "defaultValue": "aus",
+            "selectBoxValues": [
+              {
+                "value": "aus",
+                "caption": "Aus"
+              },
+              {
+                "value": "test",
+                "caption": "Test (nur Test-Kontakte)"
+              },
+              {
+                "value": "an",
+                "caption": "An (alle Kunden)"
+              }
+            ]
+          }
+        },
+        "psTestContacts": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Test-Kontakt-IDs (kommagetrennt)",
+          "options": {
+            "defaultValue": "2450"
+          }
+        },
+        "psTeamshopRootId": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kategorie-ID Teamshops (leer = automatisch)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "psMemberClassId": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kundenklasse Mitglied (Partnerverein)",
+          "options": {
+            "defaultValue": "5"
+          }
+        },
+        "psNormalClassId": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kundenklasse ohne Partnerverein",
+          "options": {
+            "defaultValue": "1"
+          }
+        },
+        "psAllowedClasses": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Klasse nur aendern bei diesen Klassen",
+          "options": {
+            "defaultValue": "1,5"
+          }
+        },
+        "psPropVerein": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kontakt-Eigenschaft Verein",
+          "options": {
+            "defaultValue": "144"
+          }
+        },
+        "psPropFreitext": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kontakt-Eigenschaft Verein (Freitext)",
+          "options": {
+            "defaultValue": "145"
+          }
+        },
         "log": {
           "type": "selectBox",
           "required": false,
