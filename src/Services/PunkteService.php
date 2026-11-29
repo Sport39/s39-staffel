@@ -136,9 +136,18 @@ class PunkteService
     {
         /** @var PunkteBuchung $b */
         $b = pluginApp(PunkteBuchung::class);
-        foreach ($data as $k => $v) {
-            $b->$k = $v;
-        }
+        $b->konto = (string)($data['konto'] ?? 'kunde');
+        $b->contactId = (int)($data['contactId'] ?? 0);
+        $b->vereinId = (int)($data['vereinId'] ?? 0);
+        $b->art = (string)($data['art'] ?? '');
+        $b->punkte = (int)($data['punkte'] ?? 0);
+        $b->status = (string)($data['status'] ?? 'frei');
+        $b->orderId = (int)($data['orderId'] ?? 0);
+        $b->ref = (string)($data['ref'] ?? '');
+        $b->betrag = (float)($data['betrag'] ?? 0);
+        $b->text = (string)($data['text'] ?? '');
+        $b->freiAb = (string)($data['freiAb'] ?? '');
+        $b->createdAt = (string)($data['createdAt'] ?? '');
         $b->createdAt = $b->createdAt ?: $this->now();
         $b->updatedAt = $this->now();
         return $this->db->save($b);
