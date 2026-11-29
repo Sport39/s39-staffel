@@ -12,6 +12,7 @@ use Plenty\Modules\Basket\Events\BasketItem\BeforeBasketItemUpdate;
 use S39Staffel\Listeners\AfterBasketItemChanged;
 use S39Staffel\Listeners\BeforeBasketItemChanged;
 use S39Staffel\Listeners\OrderCreatedListener;
+use S39Staffel\Listeners\PunkteOrderListener;
 use Plenty\Modules\Order\Events\OrderCreated;
 use Plenty\Modules\Cron\Services\CronContainer;
 use S39Staffel\Crons\AvailabilityCron;
@@ -50,5 +51,7 @@ class S39StaffelServiceProvider extends ServiceProvider
         $dispatcher->listen(AfterBasketItemUpdate::class, AfterBasketItemChanged::class);
         $dispatcher->listen(AfterBasketItemRemove::class, AfterBasketItemChanged::class);
         $dispatcher->listen(OrderCreated::class, OrderCreatedListener::class);
+        // Punktspiel: Punkte fuer Auftraege (siehe PunkteService)
+        $dispatcher->listen(OrderCreated::class, PunkteOrderListener::class);
     }
 }

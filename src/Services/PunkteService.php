@@ -1,0 +1,570 @@
+<?php
+
+namespace S39Staffel\Services;
+
+use Plenty\Modules\Authorization\Services\AuthHelper;
+use Plenty\Modules\Order\Contracts\OrderRepositoryContract;
+use Plenty\Modules\Plugin\DataBase\Contracts\DataBase;
+use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
+use Plenty\Plugin\ConfigRepository;
+use Plenty\Plugin\Log\Loggable;
+use S39Staffel\Models\PunkteBuchung;
+
+/**
+ * Punktspiel: Punktekonto.
+ *
+ * Sammeln:   Neuer Auftrag (Shop/Kasse) eines angemeldeten Teilnehmers -> Buchung "kauf", Status vorgemerkt.
+ *            Punkte = volle Euro Warenwert (ohne Versand, ohne Gutscheinkaeufe, nach Rabatten) x Rate.
+ * Freischalten: ohne Zeitplan. Faellige Buchungen werden geprueft, wenn das Konto aufgerufen wird
+ *            oder der Lauf (/rest/s39staffel/punktspiel/lauf) angestossen wird:
+ *            storniert -> keine Punkte; noch nicht versendet -> spaeter erneut; sonst frei + 2 % an den Verein.
+ * Erstattung: Gutschrift (Auftragstyp 4) zu einem Auftrag -> Punkte anteilig abziehen.
+ * Willkommen: einmalig bei der Anmeldung.
+ * Verfall:   24 Monate nach dem letzten Einkauf (beim Aufruf des Kontos geprueft).
+ */
+class PunkteService
+{
+    use Loggable;
+
+    const PLUGIN = 'S39Staffel';
+
+    private $config;
+    private $auth;
+    private $orders;
+    private $storage;
+    private $punktspiel;
+    /** @var DataBase */
+    private $db;
+
+    public function __construct(
+        ConfigRepository $config,
+        AuthHelper $auth,
+        OrderRepositoryContract $orders,
+        StorageRepositoryContract $storage,
+        PunktspielService $punktspiel
+    ) {
+        $this->config = $config;
+        $this->auth = $auth;
+        $this->orders = $orders;
+        $this->storage = $storage;
+        $this->punktspiel = $punktspiel;
+        $this->db = pluginApp(DataBase::class);
+    }
+
+    /* ---------------- Einstellungen ---------------- */
+
+    private function cfg(string $key, $default = null)
+    {
+        $v = $this->config->get('S39Staffel.settings.' . $key);
+        if ($v === null || $v === '') {
+            $v = $this->config->get('S39Staffel.' . $key);
+        }
+        return ($v === null || $v === '') ? $default : $v;
+    }
+
+    private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
+    private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
+    private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
+    private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
+    private function verfallMonate(): int { return max(0, (int)$this->cfg('pkVerfallMonate', 24)); }
+
+    /** Erlaubte Herkunft (referrerId), kommagetrennt; Vergleich ueber den ganzzahligen Teil und exakt. */
+    private function referrerOk($referrerId): bool
+    {
+        $list = trim((string)$this->cfg('pkHerkunft', '1'));
+        if ($list === '*') {
+            return true;
+        }
+        $r = (string)(float)$referrerId;
+        foreach (explode(',', $list) as $p) {
+            $p = trim($p);
+            if ($p === '') {
+                continue;
+            }
+            if ((string)(float)$p === $r || (strpos($p, '.') === false && (int)$p === (int)$referrerId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private function arr($x): array
+    {
+        if (is_array($x)) {
+            return $x;
+        }
+        $a = json_decode(json_encode($x), true);
+        return is_array($a) ? $a : [];
+    }
+
+    private function now(): string
+    {
+        return date('c');
+    }
+
+    /* ---------------- Datenbank ---------------- */
+
+    /** @return PunkteBuchung[] */
+    private function buchungen(int $contactId, string $konto = 'kunde'): array
+    {
+        try {
+            $r = $this->db->query(PunkteBuchung::class)->where('contactId', '=', $contactId)->get();
+        } catch (\Throwable $e) {
+            $this->err('db.query', $e);
+            return [];
+        }
+        $out = [];
+        foreach ((array)$r as $b) {
+            if ($b instanceof PunkteBuchung && $b->konto === $konto) {
+                $out[] = $b;
+            }
+        }
+        return $out;
+    }
+
+    private function findRef(int $contactId, string $ref, string $konto = 'kunde')
+    {
+        foreach ($this->buchungen($contactId, $konto) as $b) {
+            if ($b->ref === $ref) {
+                return $b;
+            }
+        }
+        return null;
+    }
+
+    private function book(array $data): PunkteBuchung
+    {
+        /** @var PunkteBuchung $b */
+        $b = pluginApp(PunkteBuchung::class);
+        foreach ($data as $k => $v) {
+            $b->$k = $v;
+        }
+        $b->createdAt = $b->createdAt ?: $this->now();
+        $b->updatedAt = $this->now();
+        return $this->db->save($b);
+    }
+
+    private function update(PunkteBuchung $b): PunkteBuchung
+    {
+        $b->updatedAt = $this->now();
+        return $this->db->save($b);
+    }
+
+    private function err(string $where, \Throwable $e)
+    {
+        try {
+            $this->getLogger('S39Staffel')->error('S39Staffel::log.error', ['where' => 'punkte.' . $where, 'msg' => $e->getMessage()]);
+        } catch (\Throwable $x) {
+        }
+    }
+
+    /* ---------------- Teilnahme ---------------- */
+
+    /** Nimmt der Kontakt teil (angemeldet und im aktuellen Modus erlaubt)? */
+    public function teilnehmer(int $contactId): array
+    {
+        if ($contactId <= 0 || !$this->punktspiel->allowed($contactId)) {
+            return [];
+        }
+        return $this->punktspiel->anmeldung($contactId);
+    }
+
+    /** Willkommenspunkte (einmal je Kontakt). */
+    public function willkommen(int $contactId): void
+    {
+        if (!$this->teilnehmer($contactId) || $this->welcome() <= 0) {
+            return;
+        }
+        if ($this->findRef($contactId, 'willkommen') !== null) {
+            return;
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'willkommen', 'punkte' => $this->welcome(), 'status' => 'frei',
+            'ref' => 'willkommen', 'text' => 'Willkommen beim Punktspiel']);
+    }
+
+    /* ---------------- Auftraege ---------------- */
+
+    private function loadOrder(int $orderId): array
+    {
+        $o = null;
+        $this->auth->processUnguarded(function () use ($orderId, &$o) {
+            try {
+                $o = $this->orders->findOrderById($orderId, ['orderItems', 'amounts', 'relation', 'reference']);
+            } catch (\Throwable $e) {
+                try {
+                    $o = $this->orders->findOrderById($orderId);
+                } catch (\Throwable $e2) {
+                    $this->err('order.' . $orderId, $e2);
+                }
+            }
+        });
+        return $o ? $this->arr($o) : [];
+    }
+
+    private function contactOf(array $o): int
+    {
+        foreach (($o['relations'] ?? []) as $r) {
+            if (($r['referenceType'] ?? '') === 'contact' && in_array(($r['relation'] ?? ''), ['receiver', ''], true)) {
+                return (int)($r['referenceId'] ?? 0);
+            }
+        }
+        foreach (($o['relations'] ?? []) as $r) {
+            if (($r['referenceType'] ?? '') === 'contact') {
+                return (int)($r['referenceId'] ?? 0);
+            }
+        }
+        return (int)($o['contactReceiver']['id'] ?? 0);
+    }
+
+    private function parentOf(array $o): int
+    {
+        foreach (($o['orderReferences'] ?? []) as $r) {
+            if (($r['referenceType'] ?? '') === 'parent') {
+                $id = (int)($r['referenceOrderId'] ?? 0);
+                if ($id <= 0 || $id === (int)$o['id']) {
+                    $id = (int)($r['originOrderId'] ?? 0);
+                }
+                if ($id > 0 && $id !== (int)$o['id']) {
+                    return $id;
+                }
+            }
+        }
+        return (int)($o['parentOrder']['id'] ?? 0);
+    }
+
+    /** Warenwert brutto in Euro: Artikel + Rabatt-Gutscheine, ohne Versand, ohne Gutscheinkaeufe. */
+    public function warenwert(array $o): float
+    {
+        $sum = 0.0;
+        foreach (($o['orderItems'] ?? []) as $it) {
+            $type = (int)($it['typeId'] ?? 0);
+            $name = (string)($it['orderItemName'] ?? '');
+            $qty = (float)($it['quantity'] ?? 0);
+            $am = $it['amounts'][0] ?? [];
+            foreach (($it['amounts'] ?? []) as $a) {
+                if (!empty($a['isSystemCurrency'])) {
+                    $am = $a;
+                }
+            }
+            $gross = (float)($am['priceGross'] ?? 0);
+            if (in_array($type, [1, 2, 9, 13], true)) {
+                if (preg_match('/gutschein|geschenkkarte|gift ?card/i', $name)) {
+                    continue;
+                }
+                $sum += $gross * $qty;
+            } elseif ($type === 4) {
+                $sum += $gross * $qty; // Rabatt-Gutschein (negativ)
+            }
+        }
+        return max(0.0, round($sum, 2));
+    }
+
+    /** Ereignis "Auftrag angelegt" (Listener). */
+    public function onOrderCreated(int $orderId, bool $test = false): array
+    {
+        $o = $this->loadOrder($orderId);
+        if (!$o) {
+            return ['skip' => 'order'];
+        }
+        $type = (int)($o['typeId'] ?? 0);
+        if ($type === 4) {
+            return $this->onCreditNote($o);
+        }
+        if (!in_array($type, [1], true)) {
+            return ['skip' => 'typ ' . $type];
+        }
+        $cid = $this->contactOf($o);
+        $tn = $this->teilnehmer($cid);
+        if (!$tn) {
+            return ['skip' => 'kein Teilnehmer', 'contact' => $cid];
+        }
+        if (!$test && !$this->referrerOk($o['referrerId'] ?? 0)) {
+            return ['skip' => 'Herkunft ' . ($o['referrerId'] ?? '')];
+        }
+        $created = (string)($o['createdAt'] ?? $this->now());
+        if (!$test && !empty($tn['seit']) && strtotime($created) < strtotime((string)$tn['seit'])) {
+            return ['skip' => 'vor Anmeldung'];
+        }
+        $ref = 'kauf:' . $orderId;
+        if ($this->findRef($cid, $ref) !== null) {
+            return ['skip' => 'schon gebucht'];
+        }
+        $wert = $this->warenwert($o);
+        $p = (int)floor($wert) * $this->rate();
+        if ($p <= 0) {
+            return ['skip' => 'kein Warenwert'];
+        }
+        $frei = date('c', strtotime($created) + $this->releaseDays() * 86400);
+        $this->book(['contactId' => $cid, 'vereinId' => (int)($tn['vereinId'] ?? 0), 'art' => 'kauf', 'punkte' => $p,
+            'status' => 'vorgemerkt', 'orderId' => $orderId, 'ref' => $ref, 'betrag' => $wert, 'freiAb' => $frei,
+            'createdAt' => date('c', strtotime($created)), 'text' => 'Einkauf ' . $orderId]);
+        return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert];
+    }
+
+    /** Gutschrift zu einem Auftrag: Punkte anteilig abziehen (hoechstens die Punkte des Auftrags). */
+    private function onCreditNote(array $o): array
+    {
+        $parent = $this->parentOf($o);
+        if ($parent <= 0) {
+            return ['skip' => 'Gutschrift ohne Auftrag'];
+        }
+        $po = $this->loadOrder($parent);
+        $cid = $po ? $this->contactOf($po) : $this->contactOf($o);
+        $kauf = $this->findRef($cid, 'kauf:' . $parent);
+        if ($kauf === null || $kauf->status === 'storniert') {
+            return ['skip' => 'kein Kauf gebucht'];
+        }
+        $ref = 'erstattung:' . (int)$o['id'];
+        if ($this->findRef($cid, $ref) !== null) {
+            return ['skip' => 'schon gebucht'];
+        }
+        $wert = $this->warenwert($o);
+        $abzug = (int)floor($wert) * $this->rate();
+        $bisher = 0;
+        foreach ($this->buchungen($cid) as $b) {
+            if ($b->art === 'erstattung' && $b->orderId === $parent && $b->status !== 'storniert') {
+                $bisher += -$b->punkte;
+            }
+        }
+        $orig = (int)round($kauf->betrag) * $this->rate();
+        $abzug = max(0, min($abzug, $orig - $bisher));
+        if ($abzug <= 0) {
+            return ['skip' => 'nichts abzuziehen'];
+        }
+        if ($kauf->status === 'vorgemerkt') {
+            $kauf->punkte = max(0, $kauf->punkte - $abzug);
+            $kauf->text = trim($kauf->text . ' – Erstattung ' . (int)$o['id'] . ': -' . $abzug);
+            $this->update($kauf);
+            $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => 0, 'status' => 'storniert', 'orderId' => $parent,
+                'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung ' . (int)$o['id'] . ' (von vorgemerkten Punkten abgezogen: ' . $abzug . ')']);
+        } else {
+            $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'frei', 'orderId' => $parent,
+                'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung zu Einkauf ' . $parent]);
+        }
+        return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug];
+    }
+
+    /* ---------------- Freischalten / Verfall ---------------- */
+
+    /** Faellige vorgemerkte Buchungen eines Kontakts pruefen. */
+    public function freischalten(int $contactId): int
+    {
+        $n = 0;
+        $now = time();
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'kauf' || $b->status !== 'vorgemerkt' || $b->freiAb === '' || strtotime($b->freiAb) > $now) {
+                continue;
+            }
+            $o = $this->loadOrder((int)$b->orderId);
+            $status = (float)($o['statusId'] ?? 0);
+            if ($o && $status >= 8 && $status < 9) {
+                $b->status = 'storniert';
+                $b->text = trim($b->text . ' – storniert');
+                $this->update($b);
+                $n++;
+                continue;
+            }
+            if ($o && $status > 0 && $status < 7) {
+                $b->freiAb = date('c', $now + 7 * 86400); // noch nicht versendet
+                $this->update($b);
+                continue;
+            }
+            $b->status = 'frei';
+            $this->update($b);
+            $n++;
+            $this->vereinsanteil($b);
+        }
+        return $n;
+    }
+
+    private function vereinsanteil(PunkteBuchung $kauf): void
+    {
+        $vid = (int)$kauf->vereinId;
+        if ($vid <= 0 || $kauf->punkte <= 0 || $this->vereinPct() <= 0) {
+            return;
+        }
+        $p = (int)round($kauf->punkte * $this->vereinPct() / 100);
+        if ($p <= 0) {
+            return;
+        }
+        $ref = 'verein:' . $kauf->orderId;
+        if ($this->findRef((int)$kauf->contactId, $ref, 'verein') !== null) {
+            return;
+        }
+        $this->book(['konto' => 'verein', 'contactId' => (int)$kauf->contactId, 'vereinId' => $vid, 'art' => 'verein', 'punkte' => $p,
+            'status' => 'frei', 'orderId' => (int)$kauf->orderId, 'ref' => $ref, 'text' => 'Mannschaftskasse aus Einkauf ' . $kauf->orderId]);
+    }
+
+    /** Verfall: keine Einkaeufe seit X Monaten -> freie Punkte verfallen. */
+    private function verfall(int $contactId, array $list): void
+    {
+        $m = $this->verfallMonate();
+        if ($m <= 0) {
+            return;
+        }
+        $last = 0;
+        $stand = 0;
+        $lastVerfall = 0;
+        foreach ($list as $b) {
+            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+                $last = max($last, strtotime($b->createdAt));
+            }
+            if ($b->art === 'verfall') {
+                $lastVerfall = max($lastVerfall, strtotime($b->createdAt));
+            }
+            if ($b->status === 'frei') {
+                $stand += $b->punkte;
+            }
+        }
+        if ($last === 0) {
+            $tn = $this->punktspiel->anmeldung($contactId);
+            $last = !empty($tn['seit']) ? strtotime((string)$tn['seit']) : 0;
+        }
+        if ($last <= 0 || $stand <= 0) {
+            return;
+        }
+        $grenze = strtotime('+' . $m . ' months', $last);
+        if (time() < $grenze || $lastVerfall >= $grenze) {
+            return;
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'verfall', 'punkte' => -$stand, 'status' => 'frei',
+            'ref' => 'verfall:' . date('Y-m-d', $grenze), 'text' => 'Verfall nach ' . $m . ' Monaten ohne Einkauf']);
+    }
+
+    /* ---------------- Konto ---------------- */
+
+    public function konto(int $contactId): array
+    {
+        $tn = $this->teilnehmer($contactId);
+        if (!$tn) {
+            return ['teilnehmer' => false];
+        }
+        $this->willkommen($contactId);
+        $this->freischalten($contactId);
+        $this->verfall($contactId, $this->buchungen($contactId));
+        $list = $this->buchungen($contactId);
+        $frei = 0;
+        $vor = 0;
+        $naechste = '';
+        $last = 0;
+        $verlauf = [];
+        usort($list, function ($a, $b) {
+            return strcmp($b->createdAt, $a->createdAt);
+        });
+        foreach ($list as $b) {
+            if ($b->status === 'frei') {
+                $frei += $b->punkte;
+            } elseif ($b->status === 'vorgemerkt') {
+                $vor += $b->punkte;
+                if ($naechste === '' || strcmp($b->freiAb, $naechste) < 0) {
+                    $naechste = $b->freiAb;
+                }
+            }
+            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+                $last = max($last, strtotime($b->createdAt));
+            }
+            if (count($verlauf) < 50 && !($b->art === 'erstattung' && $b->punkte === 0)) {
+                $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status,
+                    'text' => $b->text, 'orderId' => $b->orderId, 'freiAb' => $b->freiAb];
+            }
+        }
+        if ($last === 0 && !empty($tn['seit'])) {
+            $last = strtotime((string)$tn['seit']);
+        }
+        $verein = 0;
+        $vid = (int)($tn['vereinId'] ?? 0);
+        foreach ($this->buchungen($contactId, 'verein') as $b) {
+            if ($b->status === 'frei') {
+                $verein += $b->punkte;
+            }
+        }
+        return [
+            'teilnehmer' => true,
+            'punkte' => $frei,
+            'euro' => round(max(0, $frei) / 100, 2),
+            'vorgemerkt' => $vor,
+            'naechsteFreischaltung' => $naechste,
+            'verfallAm' => $last > 0 && $this->verfallMonate() > 0 ? date('c', strtotime('+' . $this->verfallMonate() . ' months', $last)) : '',
+            'proEuro' => $this->rate(),
+            'vereinId' => $vid,
+            'vereinPunkteVonDir' => $verein,
+            'verlauf' => $verlauf,
+        ];
+    }
+
+    /* ---------------- Lauf ---------------- */
+
+    /** Alle faelligen Buchungen pruefen (hoechstens alle 5 Minuten). */
+    public function lauf(): array
+    {
+        $key = 'punktspiel/lauf.json';
+        $last = [];
+        try {
+            if ($this->storage->doesObjectExist(self::PLUGIN, $key)) {
+                $last = json_decode((string)$this->storage->getObject(self::PLUGIN, $key)->body, true) ?: [];
+            }
+        } catch (\Throwable $e) {
+        }
+        if (!empty($last['am']) && time() - strtotime((string)$last['am']) < 300) {
+            return ['skip' => 'zu frueh', 'letzter' => $last];
+        }
+        $contacts = [];
+        try {
+            $r = $this->db->query(PunkteBuchung::class)->where('status', '=', 'vorgemerkt')->get();
+            foreach ((array)$r as $b) {
+                if ($b instanceof PunkteBuchung && $b->freiAb !== '' && strtotime($b->freiAb) <= time()) {
+                    $contacts[(int)$b->contactId] = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->err('lauf', $e);
+        }
+        $n = 0;
+        foreach (array_keys($contacts) as $cid) {
+            $n += $this->freischalten((int)$cid);
+        }
+        $out = ['am' => $this->now(), 'kontakte' => count($contacts), 'freigeschaltet' => $n];
+        try {
+            $this->storage->uploadObject(self::PLUGIN, $key, json_encode($out), false);
+        } catch (\Throwable $e) {
+        }
+        return $out;
+    }
+
+    /* ---------------- Diagnose ---------------- */
+
+    /** Nur Testkontakte: Auftraege des Kontakts mit Herkunft/Typ/Status, damit die Einstellungen stimmen. */
+    public function auftraege(int $contactId): array
+    {
+        $out = [];
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $this->orders->setFilters(['contactId' => $contactId]);
+                $res = $this->orders->searchOrders(1, 30, ['amounts']);
+                $data = $this->arr($res->getResult());
+                foreach (($data['entries'] ?? $data) as $o) {
+                    $o = $this->arr($o);
+                    if (!isset($o['id'])) {
+                        continue;
+                    }
+                    $out[] = ['id' => $o['id'], 'typ' => $o['typeId'] ?? null, 'herkunft' => $o['referrerId'] ?? null,
+                        'mandant' => $o['plentyId'] ?? null, 'status' => $o['statusId'] ?? null, 'am' => $o['createdAt'] ?? null,
+                        'summe' => $o['amounts'][0]['invoiceTotal'] ?? null];
+                }
+            } catch (\Throwable $e) {
+                $out = ['fehler' => $e->getMessage()];
+            }
+        });
+        return $out;
+    }
+
+    /** Nur Testkontakte: Auftrag nachtraeglich buchen (z. B. zum Testen). */
+    public function nachbuchen(int $contactId, int $orderId): array
+    {
+        $o = $this->loadOrder($orderId);
+        if (!$o || $this->contactOf($o) !== $contactId) {
+            return ['fehler' => 'Auftrag gehoert nicht zum Kontakt'];
+        }
+        return $this->onOrderCreated($orderId, true);
+    }
+}

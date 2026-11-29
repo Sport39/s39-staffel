@@ -282,6 +282,54 @@
             "defaultValue": "145"
           }
         },
+        "pkProEuro": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Punkte je vollem Euro",
+          "options": {
+            "defaultValue": "2"
+          }
+        },
+        "pkWillkommen": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Willkommenspunkte bei der Anmeldung",
+          "options": {
+            "defaultValue": "200"
+          }
+        },
+        "pkFreiTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Tage bis zur Freischaltung",
+          "options": {
+            "defaultValue": "30"
+          }
+        },
+        "pkVereinProzent": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Anteil Mannschaftskasse in Prozent",
+          "options": {
+            "defaultValue": "2"
+          }
+        },
+        "pkVerfallMonate": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Verfall nach Monaten ohne Einkauf",
+          "options": {
+            "defaultValue": "24"
+          }
+        },
+        "pkHerkunft": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Auftragsherkunft mit Punkten (referrerId, kommagetrennt, * = alle)",
+          "options": {
+            "defaultValue": "1"
+          }
+        },
         "log": {
           "type": "selectBox",
           "required": false,

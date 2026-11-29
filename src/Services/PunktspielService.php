@@ -435,6 +435,13 @@ class PunktspielService
         ];
     }
 
+    /** Gespeicherte Anmeldung eines Kontakts (leer = nicht angemeldet). */
+    public function anmeldung(int $contactId): array
+    {
+        $s = $this->load($this->key($contactId));
+        return empty($s['seit']) ? [] : $s;
+    }
+
     /** Diagnose nur fuer Testkontakte: gespeicherte Relation-IDs und was Plenty dazu liefert. */
     public function diag(int $contactId): array
     {
