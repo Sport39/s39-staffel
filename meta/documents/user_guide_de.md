@@ -34,3 +34,14 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Routen: `GET /rest/s39staffel/punktspiel/vereine` (Partnervereine aus den Teamshop-Kategorien, 6 Stunden zwischengespeichert, `?neu=1` lädt neu), `GET /rest/s39staffel/punktspiel` (Status des angemeldeten Kunden), `POST /rest/s39staffel/punktspiel` mit `verein` (Kategorie-ID oder `nicht`), `freitext`, `agb=1`.
 - Partnerverein gewählt: Kundenklasse wird *Punktspiel-Mitglied* (Mitgliederpreis). „Mein Verein ist nicht dabei“: Klasse *ohne Partnerverein* (nur Punkte). Die Klasse wird nur bei Kontakten in den eingestellten Klassen geändert (Standard 1 und 5), Teamsport und Verbandskunden bleiben unberührt.
 - Die Wahl steht im Plugin-Speicher (`punktspiel/kontakte/<Kontakt-ID>.json`) und zur Ansicht in den Kontakt-Eigenschaften 144 „Punktspiel Verein“ und 145 „Punktspiel Verein (Freitext)“.
+
+## Punktspiel: Punktekonto (ab Version 0.8.0)
+
+- Eigene Tabelle `PunkteBuchung` (wird beim Bereitstellen angelegt).
+- Neue Aufträge (Typ Auftrag) angemeldeter Teilnehmer bekommen Punkte: volle Euro Warenwert (ohne Versand und Gutscheinkäufe, nach Rabatten) × „Punkte je vollem Euro“. Status „vorgemerkt“.
+- Freischaltung nach „Tage bis zur Freischaltung“ – ohne Zeitplan: beim Aufruf des Kontos oder über `/rest/s39staffel/punktspiel/lauf`. Storniert = keine Punkte, noch nicht versendet = 7 Tage später erneut.
+- Gutschriften (Typ 4) zu einem Auftrag ziehen Punkte anteilig ab.
+- Bei der Freischaltung bekommt der gewählte Partnerverein den eingestellten Anteil (Mannschaftskasse).
+- Willkommenspunkte einmalig bei der Anmeldung; Verfall nach „Verfall nach Monaten ohne Einkauf“.
+- Nur Aufträge mit erlaubter Herkunft (referrerId) zählen; Marktplätze bleiben draußen.
+- Im Modus „Test“ gilt alles nur für die Test-Kontakte.
