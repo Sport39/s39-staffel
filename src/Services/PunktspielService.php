@@ -32,6 +32,7 @@ class PunktspielService
     private $relations;
     private $storage;
     private $auth;
+    private $raw = false;
 
     public function __construct(
         ConfigRepository $config,
@@ -146,16 +147,39 @@ class PunktspielService
             if (!isset($c['id'])) {
                 continue;
             }
+            // Vollstaendig laden: nur so sind Bild, Linkliste und Mandanten enthalten
+            $full = $this->arr($this->categories->get((int)$c['id'], 'de'));
+            $c = array_merge($c, $full);
             $d = $this->detail($c);
-            if (!isset($d['name'])) {
-                $full = $this->arr($this->categories->get((int)$c['id'], 'de'));
-                $c = array_merge($c, $full);
-                $d = $this->detail($c);
+            $clients = [];
+            foreach (($c['clients'] ?? []) as $cl) {
+                $cl = $this->arr($cl);
+                $clients[] = (int)($cl['plentyId'] ?? 0);
             }
-            $out[] = ['id' => (int)$c['id'], 'name' => trim((string)($d['name'] ?? '')), 'img' => (string)($d['imagePath'] ?? ''),
-                'linklist' => (string)($c['linklist'] ?? 'Y'), 'right' => (string)($c['right'] ?? 'all')];
+            $out[] = [
+                'id' => (int)$c['id'],
+                'name' => trim((string)($d['name'] ?? '')),
+                'img' => (string)($d['imagePath'] ?? ''),
+                'img2' => (string)($d['image2Path'] ?? ''),
+                'linklist' => (string)($c['linklist'] ?? ''),
+                'right' => (string)($c['right'] ?? ''),
+                'sitemap' => (string)($c['sitemap'] ?? ''),
+                'clients' => $clients,
+            ];
         }
         return $out;
+    }
+
+    private function visible(array $c): bool
+    {
+        if ($c['name'] === '' || $c['right'] === 'customer' || $c['linklist'] === 'N') {
+            return false;
+        }
+        $plentyId = (int)$this->cfg('psPlentyId', 59881);
+        if (count($c['clients']) > 0 && !in_array($plentyId, $c['clients'], true)) {
+            return false;
+        }
+        return !in_array($c['id'], $this->ints('psExcludeIds', ''), true);
     }
 
     private function buildList(): array
@@ -166,15 +190,14 @@ class PunktspielService
             return $list;
         }
         foreach ($this->children($root) as $c) {
-            if ($c['name'] === '' || $c['right'] === 'customer') {
+            if ($c['name'] === '') {
                 continue;
             }
             // Gruppen wie "A", "B", "0-9" durchlaufen
             if (mb_strlen($c['name']) <= 3) {
                 foreach ($this->children($c['id']) as $v) {
-                    if ($v['name'] !== '' && $v['right'] !== 'customer') {
-                        $list[] = $v;
-                    }
+                    $v['gruppe'] = $c['name'];
+                    $list[] = $v;
                 }
                 continue;
             }
@@ -187,16 +210,39 @@ class PunktspielService
                 continue;
             }
             $seen[$v['id']] = true;
-            $img = $v['img'];
+            if (!$this->raw && !$this->visible($v)) {
+                continue;
+            }
+            $img = $v['img'] !== '' ? $v['img'] : $v['img2'];
             if ($img !== '' && strpos($img, 'http') !== 0 && strpos($img, '/') !== 0) {
                 $img = '/documents/' . $img;
             }
-            $out[] = ['id' => $v['id'], 'name' => $v['name'], 'img' => $img];
+            $row = ['id' => $v['id'], 'name' => $v['name'], 'img' => $img];
+            if ($this->raw) {
+                $row['linklist'] = $v['linklist'];
+                $row['right'] = $v['right'];
+                $row['sitemap'] = $v['sitemap'];
+                $row['clients'] = $v['clients'];
+                $row['sichtbar'] = $this->visible($v);
+            }
+            $out[] = $row;
         }
         usort($out, function ($a, $b) {
             return strcasecmp($a['name'], $b['name']);
         });
         return $out;
+    }
+
+    /** Diagnose: alle Unterkategorien mit Sichtbarkeits-Feldern, ohne Zwischenspeicher */
+    public function vereineRoh(): array
+    {
+        $this->raw = true;
+        $list = [];
+        $this->auth->processUnguarded(function () use (&$list) {
+            $list = $this->buildList();
+        });
+        $this->raw = false;
+        return $list;
     }
 
     public function vereine(bool $fresh = false): array

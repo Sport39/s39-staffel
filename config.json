@@ -226,6 +226,22 @@
             "defaultValue": ""
           }
         },
+        "psExcludeIds": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kategorie-IDs, die nicht in der Vereinsliste stehen sollen",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "psPlentyId": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Mandant (plentyId) fuer die Sichtbarkeit",
+          "options": {
+            "defaultValue": "59881"
+          }
+        },
         "psMemberClassId": {
           "type": "text",
           "required": false,

@@ -20,6 +20,10 @@ class PunktspielController extends Controller
     public function vereine(Request $request, Response $response, PunktspielService $service)
     {
         try {
+            if ((string)$request->get('roh', '') === '1') {
+                $list = $service->vereineRoh();
+                return $response->json(['count' => count($list), 'vereine' => $list]);
+            }
             $list = $service->vereine((string)$request->get('neu', '') === '1');
             return $response->json(['count' => count($list), 'vereine' => $list]);
         } catch (\Throwable $e) {
