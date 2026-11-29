@@ -177,9 +177,9 @@ class PunktspielService
         $out = [];
         $page = 1;
         do {
-            $res = $this->categories->search(null, $page, 250, ['details', 'clients'], ['parentId' => $id]);
+            $res = $this->categories->search(null, $page, 50, ['details', 'clients'], ['parentId' => $id]);
             $rows = $this->arr($res->getResult());
-            $last = count($rows) < 250;
+            $last = count($rows) < 50;
             foreach ($rows as $c) {
                 $c = $this->arr($c);
                 if (!isset($c['id'])) {
@@ -203,7 +203,7 @@ class PunktspielService
                 ];
             }
             $page++;
-        } while (!$last && $page < 10);
+        } while (!$last && $page < 40);
         return $out;
     }
 
