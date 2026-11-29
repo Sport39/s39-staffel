@@ -183,7 +183,7 @@
         "mpPagesPerRun": {
           "type": "text",
           "required": false,
-          "label": "Seiten (je 250 Preise) pro Lauf",
+          "label": "Seiten (je 100 Preise) pro Lauf",
           "options": {
             "defaultValue": "10"
           }
