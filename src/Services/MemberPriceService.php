@@ -43,7 +43,7 @@ class MemberPriceService
 
     const PLUGIN = 'S39Staffel';
     const STATE_KEY = 'mitgliederpreis/stand.json';
-    const PER_PAGE = 250;
+    const PER_PAGE = 100; // Plenty liefert hoechstens 100 je Seite
 
     /** @var array Zaehler fuer das Protokoll */
     private $stats = [];
