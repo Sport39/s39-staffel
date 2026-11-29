@@ -71,7 +71,7 @@ class PunkteService
     /** Erlaubte Herkunft (referrerId), kommagetrennt; Vergleich ueber den ganzzahligen Teil und exakt. */
     private function referrerOk($referrerId): bool
     {
-        $list = trim((string)$this->cfg('pkHerkunft', '1'));
+        $list = trim((string)$this->cfg('pkHerkunft', '1,103'));
         if ($list === '*') {
             return true;
         }
@@ -313,11 +313,19 @@ class PunkteService
     /** Gutschrift zu einem Auftrag: Punkte anteilig abziehen (hoechstens die Punkte des Auftrags). */
     private function onCreditNote(array $o): array
     {
+        // Gutschrift -> (Retoure ->) Auftrag: bis zum Auftrag (Typ 1) hochgehen
         $parent = $this->parentOf($o);
-        if ($parent <= 0) {
+        $po = [];
+        for ($i = 0; $i < 4 && $parent > 0; $i++) {
+            $po = $this->loadOrder($parent);
+            if (!$po || (int)($po['typeId'] ?? 0) === 1) {
+                break;
+            }
+            $parent = $this->parentOf($po);
+        }
+        if ($parent <= 0 || !$po || (int)($po['typeId'] ?? 0) !== 1) {
             return ['skip' => 'Gutschrift ohne Auftrag'];
         }
-        $po = $this->loadOrder($parent);
         $cid = $po ? $this->contactOf($po) : $this->contactOf($o);
         $kauf = $this->findRef($cid, 'kauf:' . $parent);
         if ($kauf === null || $kauf->status === 'storniert') {

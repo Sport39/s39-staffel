@@ -325,9 +325,9 @@
         "pkHerkunft": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Auftragsherkunft mit Punkten (referrerId, kommagetrennt, * = alle)",
+          "label": "Punktspiel: Auftragsherkunft mit Punkten (referrerId, kommagetrennt; 1 = Shop, 103 = Kasse; * = alle)",
           "options": {
-            "defaultValue": "1"
+            "defaultValue": "1,103"
           }
         },
         "log": {
