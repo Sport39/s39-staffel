@@ -4,7 +4,7 @@
     "namespace": "S39Staffel",
     "author": "Sport39",
     "type": "general",
-    "version": "0.8.1",
+    "version": "0.8.2",
     "license": "proprietary",
     "isClosedSource": false,
     "serviceProvider": "S39Staffel\\Providers\\S39StaffelServiceProvider",
