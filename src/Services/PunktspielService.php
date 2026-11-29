@@ -6,6 +6,7 @@ use Plenty\Modules\Authorization\Services\AuthHelper;
 use Plenty\Modules\Category\Contracts\CategoryRepositoryContract;
 use Plenty\Modules\Account\Contact\Contracts\ContactRepositoryContract as AccountContactRepository;
 use Plenty\Modules\Property\V2\Contracts\PropertyRelationRepositoryContract;
+use Plenty\Modules\Property\Contracts\PropertyRelationRepositoryContract as PropertyRelationV1;
 use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
 use Plenty\Plugin\ConfigRepository;
 
@@ -30,6 +31,7 @@ class PunktspielService
     private $categories;
     private $contacts;
     private $relations;
+    private $relationsV1;
     private $storage;
     private $auth;
     private $raw = false;
@@ -39,6 +41,7 @@ class PunktspielService
         CategoryRepositoryContract $categories,
         AccountContactRepository $contacts,
         PropertyRelationRepositoryContract $relations,
+        PropertyRelationV1 $relationsV1,
         StorageRepositoryContract $storage,
         AuthHelper $auth
     ) {
@@ -46,6 +49,7 @@ class PunktspielService
         $this->categories = $categories;
         $this->contacts = $contacts;
         $this->relations = $relations;
+        $this->relationsV1 = $relationsV1;
         $this->storage = $storage;
         $this->auth = $auth;
     }
@@ -397,8 +401,12 @@ class PunktspielService
                 try {
                     if (!empty($rel[$pid])) {
                         try {
-                            $this->relations->delete((int)$rel[$pid]);
+                            $this->relationsV1->deleteRelation((int)$rel[$pid]);
                         } catch (\Throwable $e) {
+                            try {
+                                $this->relations->delete((int)$rel[$pid]);
+                            } catch (\Throwable $e2) {
+                            }
                         }
                         unset($rel[$pid]);
                     }
@@ -439,6 +447,15 @@ class PunktspielService
                 'relationValues' => [['lang' => 'de', 'value' => $val, 'description' => '']]],
         ];
         $msgs = [];
+        try {
+            $r = $this->arr($this->relationsV1->createRelation($variants[0]));
+            if (!empty($r['id'])) {
+                return (int)$r['id'];
+            }
+            $msgs[] = 'Alt: keine ID';
+        } catch (\Throwable $e) {
+            $msgs[] = 'Alt: ' . $e->getMessage();
+        }
         foreach ($variants as $i => $data) {
             try {
                 $r = $this->arr($this->relations->create($data));
