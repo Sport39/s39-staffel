@@ -13,6 +13,16 @@ use S39Staffel\Services\MemberPriceService;
  */
 class MemberPriceController extends Controller
 {
+    /** Manueller Lauf: /rest/s39staffel/mitgliederpreis/lauf?seiten=2 */
+    public function run(Request $request, Response $response, MemberPriceService $service)
+    {
+        try {
+            return $response->json($service->runManual((int)$request->get('seiten', 2)));
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
     public function show(Request $request, Response $response, MemberPriceService $service)
     {
         $vid = (int)$request->get('variationId', 0);

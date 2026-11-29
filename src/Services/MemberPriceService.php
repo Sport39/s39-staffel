@@ -48,6 +48,9 @@ class MemberPriceService
     /** @var array Zaehler fuer das Protokoll */
     private $stats = [];
 
+    /** @var int Seiten fuer diesen Lauf (0 = Einstellung) */
+    private $pagesOverride = 0;
+
     /** @var array|null Vergleichs-Kontext fuer die Preissuche */
     private $ctx = null;
 
@@ -103,6 +106,9 @@ class MemberPriceService
 
     private function maxPages(): int
     {
+        if ($this->pagesOverride > 0) {
+            return $this->pagesOverride;
+        }
         return max(1, (int)$this->cfg('mpPagesPerRun', 10));
     }
 
@@ -115,6 +121,32 @@ class MemberPriceService
     /* ---------------- Einstieg (Cron) ---------------- */
 
     public function run()
+    {
+        $this->execute();
+    }
+
+    /**
+     * Manueller Lauf (Route /rest/s39staffel/mitgliederpreis/lauf), falls der Cron nicht startet.
+     * Nur wenn der Modus nicht "aus" ist, hoechstens 4 Seiten, frueher als 20 Sekunden nach dem
+     * letzten Lauf wird abgelehnt.
+     */
+    public function runManual(int $pages): array
+    {
+        if (!$this->ready()) {
+            return ['ok' => false, 'grund' => 'Modus aus oder Preis-IDs fehlen'];
+        }
+        $state = $this->loadState();
+        $last = (int)($state['letzterLauf'] ?? 0);
+        if ($last > 0 && time() - $last < 20) {
+            return ['ok' => false, 'grund' => 'zu frueh, bitte 20 Sekunden warten'];
+        }
+        $this->pagesOverride = min(4, max(1, $pages));
+        $start = time();
+        $this->execute();
+        return ['ok' => true, 'sekunden' => time() - $start, 'zahlen' => $this->stats, 'stand' => $this->loadState()];
+    }
+
+    private function execute()
     {
         if (!$this->ready()) {
             return;
@@ -136,6 +168,7 @@ class MemberPriceService
             ]);
         }
 
+        $state['letzterLauf'] = time();
         $this->saveState($state);
         $this->getLogger(self::PLUGIN)->info('S39Staffel::log.mp', [
             'modus' => $this->mode(), 'stand' => $state, 'zahlen' => $this->stats,
