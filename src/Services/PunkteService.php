@@ -3,6 +3,10 @@
 namespace S39Staffel\Services;
 
 use Plenty\Modules\Authorization\Services\AuthHelper;
+use Plenty\Modules\Basket\Contracts\BasketRepositoryContract;
+use Plenty\Modules\Order\Coupon\Campaign\Code\Contracts\CouponCampaignCodeRepositoryContract;
+use Plenty\Modules\Order\Coupon\Campaign\Contracts\CouponCampaignRepositoryContract;
+use Plenty\Modules\Order\Coupon\Campaign\Reference\Contracts\CouponCampaignReferenceRepositoryContract;
 use Plenty\Modules\Order\Contracts\OrderRepositoryContract;
 use Plenty\Modules\Plugin\DataBase\Contracts\DataBase;
 use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
@@ -21,6 +25,10 @@ use S39Staffel\Models\PunkteBuchung;
  * Erstattung: Gutschrift (Auftragstyp 4) zu einem Auftrag -> Punkte anteilig abziehen.
  * Willkommen: einmalig bei der Anmeldung.
  * Verfall:   24 Monate nach dem letzten Einkauf (beim Aufruf des Kontos geprueft).
+ * Einloesen: ab 500 Punkten in 5-EUR-Schritten. Je Einloesung ein Einmal-Code in der Kampagne der Stufe
+ *            (Vorlage pkEinloesenVorlage = 5 EUR; weitere Stufen als Kopie mit Mindestbestellwert = 2 x Wert).
+ *            Die Punkte sind sofort abgezogen (Buchung "einloesen"); nicht genutzte Codes werden nach
+ *            pkEinloesenMinuten gesperrt und die Punkte gehen zurueck.
  */
 class PunkteService
 {
@@ -67,6 +75,11 @@ class PunkteService
     private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
     private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
     private function verfallMonate(): int { return max(0, (int)$this->cfg('pkVerfallMonate', 24)); }
+    private function vorlage(): int { return max(0, (int)$this->cfg('pkEinloesenVorlage', 29)); }
+    private function codeMinuten(): int { return max(5, (int)$this->cfg('pkEinloesenMinuten', 120)); }
+
+    const SCHRITT = 5;      // Euro je Stufe
+    const AB_PUNKTE = 500;  // einloesbar ab
 
     /** Erlaubte Herkunft (referrerId), kommagetrennt; Vergleich ueber den ganzzahligen Teil und exakt. */
     private function referrerOk($referrerId): bool
@@ -294,6 +307,7 @@ class PunkteService
         if (!$test && !empty($tn['seit']) && strtotime($created) < strtotime((string)$tn['seit'])) {
             return ['skip' => 'vor Anmeldung'];
         }
+        $this->codesPruefen($cid, $orderId);
         $ref = 'kauf:' . $orderId;
         if ($this->findRef($cid, $ref) !== null) {
             return ['skip' => 'schon gebucht'];
@@ -459,12 +473,14 @@ class PunkteService
         $this->willkommen($contactId);
         $this->freischalten($contactId);
         $this->verfall($contactId, $this->buchungen($contactId));
+        $this->codesPruefen($contactId, 0);
         $list = $this->buchungen($contactId);
         $frei = 0;
         $vor = 0;
         $naechste = '';
         $last = 0;
         $verlauf = [];
+        $codes = [];
         usort($list, function ($a, $b) {
             return $b->createdAt <=> $a->createdAt;
         });
@@ -480,7 +496,10 @@ class PunkteService
             if ($b->art === 'kauf' && $b->status !== 'storniert') {
                 $last = max($last, strtotime($b->createdAt));
             }
-            if (count($verlauf) < 50 && !($b->art === 'erstattung' && $b->punkte === 0)) {
+            if ($b->art === 'einloesen' && $b->status === 'frei' && $b->freiAb !== '' && $b->orderId === 0) {
+                $codes[] = ['code' => substr($b->ref, 5), 'euro' => (int)$b->betrag, 'bis' => $b->freiAb];
+            }
+            if (count($verlauf) < 50 && !($b->art === 'erstattung' && $b->punkte === 0) && !($b->art === 'einloesen' && $b->status === 'storniert')) {
                 $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status,
                     'text' => $b->text, 'orderId' => $b->orderId, 'freiAb' => $b->freiAb];
             }
@@ -506,7 +525,329 @@ class PunkteService
             'vereinId' => $vid,
             'vereinPunkteVonDir' => $verein,
             'verlauf' => $verlauf,
+            'codes' => $codes,
+            'einloesenAktiv' => $this->vorlage() > 0,
+            'einloesbarEuro' => $frei >= self::AB_PUNKTE ? (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT) : 0,
         ];
+    }
+
+    /* ---------------- Einloesen ---------------- */
+
+    private function lesen(string $key): array
+    {
+        try {
+            if ($this->storage->doesObjectExist(self::PLUGIN, $key)) {
+                $a = json_decode((string)$this->storage->getObject(self::PLUGIN, $key)->body, true);
+                return is_array($a) ? $a : [];
+            }
+        } catch (\Throwable $e) {
+            $this->err('lesen.' . $key, $e);
+        }
+        return [];
+    }
+
+    private function schreiben(string $key, array $data): void
+    {
+        try {
+            $this->storage->uploadObject(self::PLUGIN, $key, json_encode($data), false);
+        } catch (\Throwable $e) {
+            $this->err('schreiben.' . $key, $e);
+        }
+    }
+
+    /** Kampagne fuer eine Stufe (Euro). Die 5-EUR-Vorlage ist fest, andere Stufen werden einmalig als Kopie angelegt. */
+    public function kampagne(int $euro, array &$info = []): int
+    {
+        $tpl = $this->vorlage();
+        if ($tpl <= 0) {
+            $info['fehler'] = 'Einloesen ist aus (keine Vorlage)';
+            return 0;
+        }
+        if ($euro === self::SCHRITT) {
+            return $tpl;
+        }
+        $key = 'punktspiel/kampagnen.json';
+        $map = $this->lesen($key);
+        if (!empty($map[(string)$euro]) && (int)($map['vorlage'] ?? 0) === $tpl) {
+            return (int)$map[(string)$euro];
+        }
+        if ((int)($map['vorlage'] ?? 0) !== $tpl) {
+            $map = ['vorlage' => $tpl];
+        }
+        $neu = 0;
+        $this->auth->processUnguarded(function () use ($tpl, $euro, &$neu, &$info) {
+            try {
+                /** @var CouponCampaignRepositoryContract $repo */
+                $repo = pluginApp(CouponCampaignRepositoryContract::class);
+                $t = $this->arr($repo->findById($tpl));
+                $data = [];
+                foreach (['description', 'concept', 'redeemType', 'usage', 'startsAt', 'endsAt', 'codeDurationWeeks', 'codeAssignment',
+                    'codeLength', 'campaignType', 'couponType', 'discountType', 'includeShipping', 'isPermittedForExternalReferrers',
+                    'variable', 'itemDiscountToPay', 'itemDiscountToBuy'] as $k) {
+                    if (array_key_exists($k, $t) && $t[$k] !== null) {
+                        $data[$k] = $t[$k];
+                    }
+                }
+                $data['name'] = 'Punktspiel ' . $euro . ' €';
+                $data['value'] = $euro;
+                $data['minOrderValue'] = 2 * $euro;
+                $c = $this->arr($repo->create($data));
+                $neu = (int)($c['id'] ?? 0);
+                if ($neu <= 0) {
+                    $info['fehler'] = 'Kampagne nicht angelegt';
+                    return;
+                }
+                /** @var CouponCampaignReferenceRepositoryContract $refs */
+                $refs = pluginApp(CouponCampaignReferenceRepositoryContract::class);
+                $n = 0;
+                foreach ($this->arr($refs->findByCouponCampaignId($tpl)) as $r) {
+                    $r = $this->arr($r);
+                    if (empty($r['referenceType'])) {
+                        continue;
+                    }
+                    try {
+                        $refs->create(['campaignId' => $neu, 'referenceType' => $r['referenceType'], 'value' => $r['value']]);
+                        $n++;
+                    } catch (\Throwable $e) {
+                        $info['refFehler'] = $e->getMessage();
+                    }
+                }
+                $info['referenzen'] = $n;
+            } catch (\Throwable $e) {
+                $info['fehler'] = $e->getMessage();
+                $this->err('kampagne.' . $euro, $e);
+            }
+        });
+        if ($neu > 0) {
+            $map[(string)$euro] = $neu;
+            $this->schreiben($key, $map);
+        }
+        return $neu;
+    }
+
+    private function neuerCode(): string
+    {
+        $z = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $c = 'PS';
+        for ($i = 0; $i < 12; $i++) {
+            $c .= $z[random_int(0, strlen($z) - 1)];
+        }
+        return $c;
+    }
+
+    private function freieSumme(int $contactId): int
+    {
+        $sum = 0;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->status === 'frei') {
+                $sum += $b->punkte;
+            }
+        }
+        return $sum;
+    }
+
+    /** Warenwert im Warenkorb (brutto, ohne Versand) und aktueller Gutschein-Code. */
+    private function warenkorb(): array
+    {
+        try {
+            /** @var BasketRepositoryContract $repo */
+            $repo = pluginApp(BasketRepositoryContract::class);
+            $b = $this->arr($repo->load());
+            return ['wert' => (float)($b['itemSum'] ?? 0), 'code' => (string)($b['couponCode'] ?? '')];
+        } catch (\Throwable $e) {
+            $this->err('warenkorb', $e);
+            return ['wert' => 0.0, 'code' => '', 'fehler' => $e->getMessage()];
+        }
+    }
+
+    /**
+     * Punkte einloesen: Code anlegen, Punkte abziehen, optional in den Warenkorb legen.
+     * $warenkorb = true: Shop (Pruefung Haelfte des Warenwerts, Code wird gesetzt). false: Code fuer die Kasse.
+     */
+    public function einloesen(int $contactId, int $euro, bool $warenkorb): array
+    {
+        if (!$this->teilnehmer($contactId)) {
+            return ['fehler' => 'Du bist noch nicht beim Punktspiel angemeldet.'];
+        }
+        if ($this->vorlage() <= 0) {
+            return ['fehler' => 'Das Einlösen ist gerade nicht möglich.'];
+        }
+        if ($euro < self::SCHRITT || $euro % self::SCHRITT !== 0) {
+            return ['fehler' => 'Eingelöst wird in Schritten von 5 €.'];
+        }
+        $this->codesPruefen($contactId, 0);
+        $alt = '';
+        if ($warenkorb) {
+            $wk = $this->warenkorb();
+            if ($wk['code'] !== '') {
+                $eigen = $this->findRef($contactId, 'code:' . $wk['code']);
+                if ($eigen === null) {
+                    return ['fehler' => 'Im Warenkorb steckt schon ein Gutschein. Punkte und andere Gutscheine lassen sich nicht kombinieren.'];
+                }
+                $alt = $wk['code'];
+            }
+            if ($wk['wert'] < 2 * $euro) {
+                return ['fehler' => 'Du kannst höchstens die Hälfte des Warenwerts mit Punkten bezahlen. Für ' . $euro . ' € brauchst du mindestens ' . (2 * $euro) . ' € im Warenkorb.'];
+            }
+        }
+        if ($alt !== '') {
+            $this->zuruecknehmen($contactId, $alt, true);
+        }
+        $stand = $this->freieSumme($contactId);
+        if ($stand < self::AB_PUNKTE || $stand < $euro * 100) {
+            return ['fehler' => 'Dafür reichen deine Punkte nicht (' . $stand . ' Punkte).'];
+        }
+        $info = [];
+        $kid = $this->kampagne($euro, $info);
+        if ($kid <= 0) {
+            return ['fehler' => 'Das Einlösen ist gerade nicht möglich.', 'info' => $info];
+        }
+        $code = '';
+        $bis = date('c', time() + $this->codeMinuten() * 60);
+        $fehler = '';
+        $this->auth->processUnguarded(function () use ($kid, $bis, &$code, &$fehler) {
+            /** @var CouponCampaignCodeRepositoryContract $codes */
+            $codes = pluginApp(CouponCampaignCodeRepositoryContract::class);
+            for ($i = 0; $i < 3 && $code === ''; $i++) {
+                $c = $this->neuerCode();
+                try {
+                    $codes->create(['code' => $c, 'campaignId' => $kid, 'expiresAt' => $bis]);
+                    $code = $c;
+                } catch (\Throwable $e) {
+                    $fehler = $e->getMessage();
+                }
+            }
+        });
+        if ($code === '') {
+            $this->err('code', new \Exception($fehler));
+            return ['fehler' => 'Das Einlösen hat nicht geklappt. Bitte versuch es noch einmal.', 'info' => $fehler];
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'einloesen', 'punkte' => -$euro * 100, 'status' => 'frei',
+            'ref' => 'code:' . $code, 'betrag' => $euro, 'freiAb' => $bis, 'text' => 'Eingelöst: ' . $euro . ' € (Code ' . $code . ')']);
+        $out = ['ok' => true, 'code' => $code, 'euro' => $euro, 'bis' => $bis, 'kampagne' => $kid];
+        if ($warenkorb) {
+            try {
+                /** @var BasketRepositoryContract $repo */
+                $repo = pluginApp(BasketRepositoryContract::class);
+                $b = $this->arr($repo->setCouponCode($code));
+                $out['imWarenkorb'] = (string)($b['couponCode'] ?? '') === $code;
+            } catch (\Throwable $e) {
+                $this->zuruecknehmen($contactId, $code, false);
+                return ['fehler' => 'Der Code passt nicht zu deinem Warenkorb: ' . $e->getMessage()];
+            }
+        }
+        return $out;
+    }
+
+    /** Nicht genutzten Code zuruecknehmen: Code sperren, Punkte zurueck. */
+    public function zuruecknehmen(int $contactId, string $code, bool $ausWarenkorb): array
+    {
+        $b = $this->findRef($contactId, 'code:' . $code);
+        if ($b === null || $b->art !== 'einloesen' || $b->status !== 'frei' || $b->orderId !== 0 || $b->freiAb === '') {
+            return ['fehler' => 'Diesen Code gibt es nicht (mehr).'];
+        }
+        if ($this->codeBenutzt($code)) {
+            $b->freiAb = '';
+            $b->text = trim($b->text . ' – eingelöst');
+            $this->update($b);
+            return ['fehler' => 'Der Code wurde schon eingelöst.'];
+        }
+        $this->sperren($code);
+        if ($ausWarenkorb) {
+            try {
+                /** @var BasketRepositoryContract $repo */
+                $repo = pluginApp(BasketRepositoryContract::class);
+                $wk = $this->arr($repo->load());
+                if ((string)($wk['couponCode'] ?? '') === $code) {
+                    $repo->removeCouponCode();
+                }
+            } catch (\Throwable $e) {
+                $this->err('warenkorb.entfernen', $e);
+            }
+        }
+        $b->status = 'storniert';
+        $b->text = trim($b->text . ' – zurückgenommen');
+        $this->update($b);
+        return ['ok' => true];
+    }
+
+    private function codeBenutzt(string $code): bool
+    {
+        $used = false;
+        $this->auth->processUnguarded(function () use ($code, &$used) {
+            try {
+                /** @var CouponCampaignCodeRepositoryContract $codes */
+                $codes = pluginApp(CouponCampaignCodeRepositoryContract::class);
+                $c = $this->arr($codes->getByCode($code));
+                $used = (int)($c['usedCount'] ?? 0) > 0 || !empty($c['consumed']) || (float)($c['usedAmount'] ?? 0) > 0;
+            } catch (\Throwable $e) {
+                $this->err('code.lesen', $e);
+            }
+        });
+        return $used;
+    }
+
+    private function sperren(string $code): void
+    {
+        $this->auth->processUnguarded(function () use ($code) {
+            try {
+                /** @var CouponCampaignCodeRepositoryContract $codes */
+                $codes = pluginApp(CouponCampaignCodeRepositoryContract::class);
+                $codes->setDisabledByCode($code, 1);
+            } catch (\Throwable $e) {
+                $this->err('code.sperren', $e);
+            }
+        });
+    }
+
+    /**
+     * Offene Codes eines Kontakts pruefen: benutzt -> erledigt (mit Auftrag, falls bekannt);
+     * abgelaufen und unbenutzt -> sperren, Punkte zurueck. Rueckgabe: Anzahl geaenderter Buchungen.
+     */
+    public function codesPruefen(int $contactId, int $orderId): int
+    {
+        $n = 0;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'einloesen' || $b->status !== 'frei' || $b->orderId !== 0 || $b->freiAb === '') {
+                continue;
+            }
+            $code = substr($b->ref, 5);
+            $abgelaufen = strtotime($b->freiAb) <= time();
+            if ($orderId <= 0 && !$abgelaufen) {
+                continue;
+            }
+            if ($this->codeBenutzt($code)) {
+                $b->freiAb = '';
+                $b->orderId = $orderId;
+                $b->text = trim($b->text . ($orderId > 0 ? ' – Bestellung ' . $orderId : ' – eingelöst'));
+                $this->update($b);
+                $n++;
+            } elseif ($abgelaufen) {
+                $this->sperren($code);
+                $b->status = 'storniert';
+                $b->text = trim($b->text . ' – nicht eingelöst, Punkte zurück');
+                $this->update($b);
+                $n++;
+            }
+        }
+        return $n;
+    }
+
+    /** Nur Testkontakte: Vorlage, Referenzen und angelegte Stufen ansehen. */
+    public function kampagnenInfo(): array
+    {
+        $out = ['vorlage' => $this->vorlage(), 'stufen' => $this->lesen('punktspiel/kampagnen.json')];
+        $this->auth->processUnguarded(function () use (&$out) {
+            try {
+                $out['kampagne'] = $this->arr(pluginApp(CouponCampaignRepositoryContract::class)->findById($this->vorlage()));
+                unset($out['kampagne']['codes']);
+                $out['referenzen'] = $this->arr(pluginApp(CouponCampaignReferenceRepositoryContract::class)->findByCouponCampaignId($this->vorlage()));
+            } catch (\Throwable $e) {
+                $out['fehler'] = $e->getMessage();
+            }
+        });
+        $out['warenkorb'] = $this->warenkorb();
+        return $out;
     }
 
     /* ---------------- Lauf ---------------- */
@@ -526,11 +867,18 @@ class PunkteService
             return ['skip' => 'zu frueh', 'letzter' => $last];
         }
         $contacts = [];
+        $codesFaellig = [];
         try {
             $r = $this->db->query(PunkteBuchung::class)->where('status', '=', 'vorgemerkt')->get();
             foreach ((array)$r as $b) {
                 if ($b instanceof PunkteBuchung && $b->freiAb !== '' && strtotime($b->freiAb) <= time()) {
                     $contacts[(int)$b->contactId] = true;
+                }
+            }
+            $r = $this->db->query(PunkteBuchung::class)->where('art', '=', 'einloesen')->get();
+            foreach ((array)$r as $b) {
+                if ($b instanceof PunkteBuchung && $b->status === 'frei' && $b->freiAb !== '' && $b->orderId === 0 && strtotime($b->freiAb) <= time()) {
+                    $codesFaellig[(int)$b->contactId] = true;
                 }
             }
         } catch (\Throwable $e) {
@@ -540,7 +888,11 @@ class PunkteService
         foreach (array_keys($contacts) as $cid) {
             $n += $this->freischalten((int)$cid);
         }
-        $out = ['am' => $this->now(), 'kontakte' => count($contacts), 'freigeschaltet' => $n];
+        $zurueck = 0;
+        foreach (array_keys($codesFaellig) as $cid) {
+            $zurueck += $this->codesPruefen((int)$cid, 0);
+        }
+        $out = ['am' => $this->now(), 'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck];
         try {
             $this->storage->uploadObject(self::PLUGIN, $key, json_encode($out), false);
         } catch (\Throwable $e) {
