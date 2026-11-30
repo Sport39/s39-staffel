@@ -532,7 +532,7 @@ class PunktspielService
         $lb = $this->anschriften($b);
         foreach ($this->anschriften($a) as $ka) {
             foreach ($lb as $kb) {
-                if (preg_match('/^' . preg_quote($ka, '/') . '$/i', $kb)) {
+                if (preg_match('/^' . $ka . '$/i', $kb)) {
                     return true;
                 }
             }
