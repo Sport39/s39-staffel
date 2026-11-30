@@ -2,6 +2,7 @@
 
 namespace S39Staffel\Services;
 
+use Plenty\Modules\Account\Contact\Contracts\ContactAddressRepositoryContract;
 use Plenty\Modules\Authorization\Services\AuthHelper;
 use Plenty\Modules\Category\Contracts\CategoryRepositoryContract;
 use Plenty\Modules\Account\Contact\Contracts\ContactRepositoryContract as AccountContactRepository;
@@ -469,6 +470,74 @@ class PunktspielService
             }
         });
         return $out;
+    }
+
+    /**
+     * Geburtsdatum fuers Punktspiel festschreiben: das erste bekannte Datum gilt,
+     * der Kunde darf es genau einmal aendern. Weitere Aenderungen greifen erst,
+     * wenn die Kontakt-ID in pkGeburtstagFreigabe steht (auf Antrag).
+     */
+    public function geburtstagFest(int $contactId, string $kontakt): array
+    {
+        $neu = preg_match('/^(\d{4}-\d{2}-\d{2})/', $kontakt, $m) && (int)substr($m[1], 0, 4) >= 1900 ? $m[1] : '';
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return ['datum' => $neu, 'aenderungen' => 0, 'gesperrt' => false];
+        }
+        $alt = (string)($s['gebDatum'] ?? '');
+        $n = (int)($s['gebAenderungen'] ?? 0);
+        $frei = in_array($contactId, $this->ints('pkGeburtstagFreigabe', ''), true);
+        $gesperrt = false;
+        if ($neu !== '' && $neu !== $alt) {
+            if ($alt === '') {
+                $s['gebDatum'] = $neu;
+                $this->save($this->key($contactId), $s);
+            } elseif ($n < 1 || $frei) {
+                $s['gebDatum'] = $neu;
+                $s['gebAenderungen'] = $frei ? 1 : $n + 1;
+                $s['gebVorher'] = $alt;
+                $s['gebGeaendert'] = date('c');
+                $this->save($this->key($contactId), $s);
+            } else {
+                $gesperrt = true;
+            }
+        }
+        return ['datum' => (string)($s['gebDatum'] ?? ''), 'aenderungen' => (int)($s['gebAenderungen'] ?? 0), 'gesperrt' => $gesperrt];
+    }
+
+    /** Anschriften eines Kontakts als Vergleichsschluessel (PLZ + Strasse + Hausnummer). */
+    public function anschriften(int $contactId): array
+    {
+        $out = [];
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $list = pluginApp(ContactAddressRepositoryContract::class)->getAddresses($contactId);
+                foreach ($list as $a) {
+                    $a = $this->arr($a);
+                    $str = (string)preg_replace('/stra(ss|\x{00DF})e|str\.?/iu', 'str', (string)($a['address1'] ?? ''));
+                    $key = preg_replace('/[^A-Za-z0-9]/', '', (string)($a['postalCode'] ?? '') . $str . (string)($a['address2'] ?? ''));
+                    if (strlen((string)$key) >= 6) {
+                        $out[] = (string)$key;
+                    }
+                }
+            } catch (\Throwable $e) {
+            }
+        });
+        return $out;
+    }
+
+    /** Haben zwei Kontakte eine gemeinsame Anschrift? */
+    public function gleicheAnschrift(int $a, int $b): bool
+    {
+        $lb = $this->anschriften($b);
+        foreach ($this->anschriften($a) as $ka) {
+            foreach ($lb as $kb) {
+                if (preg_match('/^' . preg_quote($ka, '/') . '$/i', $kb)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /** Gespeicherte Anmeldung eines Kontakts (leer = nicht angemeldet). */

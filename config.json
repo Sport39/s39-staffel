@@ -330,6 +330,14 @@
             "defaultValue": "250"
           }
         },
+        "pkGeburtstagFreigabe": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Geburtsdatum – Kontakt-IDs, die ihr Geburtsdatum erneut ändern dürfen (auf Antrag, Komma-getrennt)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "pkStempelMin": {
           "type": "text",
           "required": false,
@@ -341,9 +349,9 @@
         "pkStempelAnzahl": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Stempelkarte – Einkäufe für eine volle Karte",
+          "label": "Punktspiel: Stempelkarte – Einkäufe für eine volle Karte (je Saison 1.7.–30.6.)",
           "options": {
-            "defaultValue": "3"
+            "defaultValue": "5"
           }
         },
         "pkStempelPunkte": {
@@ -351,7 +359,7 @@
           "required": false,
           "label": "Punktspiel: Stempelkarte – Punkte für eine volle Karte",
           "options": {
-            "defaultValue": "100"
+            "defaultValue": "250"
           }
         },
         "pkWerben": {

@@ -93,7 +93,7 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 
 - **Abholung im Laden:** Online-Bestellung (Herkunft 1) mit Versandprofil „Abholung/Selbstabholer“ bekommt `pkAbholPunkte` (Standard 50) zusätzlich, eingerechnet in die Einkaufsbuchung („inkl. +50 Aktionspunkte: Abholung im Laden“). Erkennung über `pkAbholProfile` (IDs) oder, wenn leer, über den Profilnamen mit „abhol“.
 - **Geburtstag:** `pkGeburtstag` (Standard 250) einmal je Kalenderjahr, gutgeschrieben beim Kontoaufruf am Geburtstag oder bis 30 Tage danach (Geburtstag aus dem Kundenkonto). Konto liefert `geburtstag` {bekannt, gebucht, punkte}.
-- **Stempelkarte:** je freigeschaltetem Einkauf ab `pkStempelMin` (50 €) ein Stempel, je `pkStempelAnzahl` (3) Stempel `pkStempelPunkte` (100). Konto liefert `stempelkarte` {stempel, offen (noch vorgemerkt), ziel, punkte, ab, karten}.
+- **Stempelkarte:** je freigeschaltetem Einkauf ab `pkStempelMin` (50 €) ein Stempel, je `pkStempelAnzahl` (5) Stempel `pkStempelPunkte` (250), ab 1.4.0 je Saison (1.7.–30.6., Bestelldatum zählt). Konto liefert `stempelkarte` {stempel, offen (noch vorgemerkt), ziel, punkte, ab, karten}.
 - **Mannschaftskasse:** 2 % jetzt nur auf die Einkaufspunkte (Warenwert × 2), nicht auf Aktions-/Abholpunkte.
 
 ### Freunde werben (ab 1.3.0)
@@ -102,3 +102,8 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 - Wer sich mit dem Code **zum ersten Mal** beim Punktspiel anmeldet (`POST /rest/s39staffel/punktspiel` mit `werber`), wird dem Werber zugeordnet. Eigener Code zählt nicht.
 - Sobald der erste Einkauf des Geworbenen freigeschaltet ist (30 Tage, ohne Rückgabe), bekommen beide `pkWerben` (100) Punkte. Nur Neukunden: Kundenkonto höchstens `pkWerbenNeuTage` (30) vor der Anmeldung angelegt; sonst Vermerk ohne Punkte.
 - Nicht geprüft wird: gleiche Anschrift (laut Konzept gewünscht, noch offen).
+
+### Saison-Stempelkarte, Geburtsdatum, Anschriftsprüfung (ab 1.4.0)
+- **Stempelkarte je Saison** 1.7.–30.6.: 5 Einkäufe ab 50 € = 250 Punkte. Volle Karten der Vorsaison werden noch nachgebucht. Konto liefert zusätzlich `saison` und `bis`.
+- **Geburtsdatum nur einmal änderbar:** Das erste bekannte Geburtsdatum wird beim Punktspiel gespeichert. Eine Änderung im Kundenkonto wird einmal übernommen, danach gilt das gespeicherte Datum (`geburtstag.gesperrt` = true). Auf Antrag: Kontakt-ID in `pkGeburtstagFreigabe` eintragen, Datum im Kontakt ändern, Kunde ruft Konto auf, ID wieder entfernen.
+- **Freunde werben:** Haben Werber und Geworbener eine gemeinsame Anschrift (PLZ + Straße + Hausnummer), gibt es keine Punkte; Eintrag im Log „Freunde werben abgelehnt (gleiche Anschrift)“.

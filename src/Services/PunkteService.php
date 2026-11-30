@@ -78,8 +78,8 @@ class PunkteService
     private function abholPunkte(): int { return max(0, (int)$this->cfg('pkAbholPunkte', 50)); }
     private function geburtstagPunkte(): int { return max(0, (int)$this->cfg('pkGeburtstag', 250)); }
     private function stempelMin(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkStempelMin', 50))); }
-    private function stempelAnzahl(): int { return max(1, (int)$this->cfg('pkStempelAnzahl', 3)); }
-    private function stempelPunkte(): int { return max(0, (int)$this->cfg('pkStempelPunkte', 100)); }
+    private function stempelAnzahl(): int { return max(1, (int)$this->cfg('pkStempelAnzahl', 5)); }
+    private function stempelPunkte(): int { return max(0, (int)$this->cfg('pkStempelPunkte', 250)); }
     private function werbenPunkte(): int { return max(0, (int)$this->cfg('pkWerben', 100)); }
     private function werbenNeuTage(): int { return max(0, (int)$this->cfg('pkWerbenNeuTage', 30)); }
     private $abholCache = [];
@@ -356,7 +356,11 @@ class PunkteService
      */
     public function geburtstag(int $contactId, string $geburtstag): array
     {
-        $out = ['bekannt' => false, 'gebucht' => false, 'punkte' => $this->geburtstagPunkte()];
+        $fest = $this->punktspiel->geburtstagFest($contactId, $geburtstag);
+        $geburtstag = (string)$fest['datum'];
+        $out = ['bekannt' => false, 'gebucht' => false, 'punkte' => $this->geburtstagPunkte(),
+            'aenderungFrei' => (int)$fest['aenderungen'] < 1, 'gesperrt' => (bool)$fest['gesperrt'],
+            'tag' => $geburtstag !== '' ? substr($geburtstag, 8, 2) . '.' . substr($geburtstag, 5, 2) . '.' : ''];
         if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $geburtstag, $m) || (int)$m[1] < 1900 || (int)$m[2] < 1 || (int)$m[3] < 1) {
             return $out;
         }
@@ -385,35 +389,50 @@ class PunkteService
         return $out;
     }
 
+    /** Saison 1.7.–30.6.: Startjahr der Saison zu einem Zeitpunkt (z. B. 2026 fuer 2026/27). */
+    private function saison(int $zeit): int
+    {
+        return (int)date('n', $zeit) >= 7 ? (int)date('Y', $zeit) : (int)date('Y', $zeit) - 1;
+    }
+
     /**
-     * Stempelkarte: je freigeschaltetem Einkauf ab pkStempelMin Euro ein Stempel,
-     * je pkStempelAnzahl Stempel einmal pkStempelPunkte.
+     * Stempelkarte je Saison (1.7.–30.6.): je freigeschaltetem Einkauf ab pkStempelMin Euro
+     * ein Stempel (Datum = Bestelldatum), je pkStempelAnzahl Stempel einmal pkStempelPunkte.
+     * Volle Karten der Vorsaison werden noch nachgebucht.
      */
     public function stempel(int $contactId): array
     {
-        $voll = 0;
+        $jetzt = $this->saison(time());
+        $voll = [$jetzt => 0, $jetzt - 1 => 0];
+        $belohnt = [$jetzt => 0, $jetzt - 1 => 0];
         $offen = 0;
-        $belohnt = 0;
         foreach ($this->buchungen($contactId) as $b) {
-            if ($b->art === 'kauf' && (float)$b->betrag >= $this->stempelMin() && $b->punkte > 0) {
+            $t = strtotime((string)$b->createdAt);
+            $sa = $t ? $this->saison($t) : $jetzt;
+            if ($b->art === 'kauf' && (float)$b->betrag >= $this->stempelMin() && $b->punkte > 0 && isset($voll[$sa])) {
                 if ($b->status === 'frei') {
-                    $voll++;
-                } elseif ($b->status === 'vorgemerkt') {
+                    $voll[$sa]++;
+                } elseif ($b->status === 'vorgemerkt' && $sa === $jetzt) {
                     $offen++;
                 }
             }
-            if ($b->art === 'aktion' && strpos($b->ref, 'stempel:') === 0) {
-                $belohnt++;
+            if ($b->art === 'aktion' && preg_match('/^stempel:(\d{4}):/', $b->ref, $m) && isset($belohnt[(int)$m[1]])) {
+                $belohnt[(int)$m[1]]++;
             }
         }
         $n = $this->stempelAnzahl();
-        $karten = (int)floor($voll / $n);
-        for ($k = $belohnt + 1; $k <= $karten && $this->stempelPunkte() > 0; $k++) {
-            $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->stempelPunkte(), 'status' => 'frei',
-                'ref' => 'stempel:' . $k, 'text' => 'Stempelkarte voll (' . $n . ' Einkäufe ab ' . (int)$this->stempelMin() . ' €)']);
+        foreach ($voll as $sa => $anz) {
+            $karten = (int)floor($anz / $n);
+            for ($k = $belohnt[$sa] + 1; $k <= $karten && $this->stempelPunkte() > 0; $k++) {
+                $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->stempelPunkte(), 'status' => 'frei',
+                    'ref' => 'stempel:' . $sa . ':' . $k,
+                    'text' => 'Stempelkarte Saison ' . $sa . '/' . substr((string)($sa + 1), 2) . ' voll (' . $n . ' Einkäufe ab ' . (int)$this->stempelMin() . ' €)']);
+            }
         }
-        return ['stempel' => $voll - $karten * $n, 'offen' => $offen, 'ziel' => $n, 'punkte' => $this->stempelPunkte(),
-            'ab' => $this->stempelMin(), 'karten' => $karten];
+        $karten = (int)floor($voll[$jetzt] / $n);
+        return ['stempel' => $voll[$jetzt] - $karten * $n, 'offen' => $offen, 'ziel' => $n, 'punkte' => $this->stempelPunkte(),
+            'ab' => $this->stempelMin(), 'karten' => $karten,
+            'saison' => $jetzt . '/' . substr((string)($jetzt + 1), 2), 'bis' => '30.06.' . ($jetzt + 1)];
     }
 
     /** Artikelposten mit anteiligem Wert nach Rabatt (fuer Aktionen). */
@@ -728,6 +747,12 @@ class PunkteService
         if (!$angelegt || !$seit || $seit - $angelegt > $this->werbenNeuTage() * 86400) {
             $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => 0, 'status' => 'frei',
                 'ref' => 'geworben', 'text' => 'Freunde werben: kein Neukunde, keine Punkte']);
+            return;
+        }
+        if ($this->punktspiel->gleicheAnschrift($contactId, $werber)) {
+            $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => 0, 'status' => 'frei',
+                'ref' => 'geworben', 'text' => 'Freunde werben: gleiche Anschrift wie der Werber, keine Punkte']);
+            $this->getLogger('S39Staffel')->info('S39Staffel: Freunde werben abgelehnt (gleiche Anschrift)', ['kontakt' => $contactId, 'werber' => $werber]);
             return;
         }
         $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
