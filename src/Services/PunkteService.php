@@ -555,6 +555,40 @@ class PunkteService
         }
     }
 
+    /** Referenzen (Filter) einer Kampagne als Liste [{referenceType, value}]. */
+    private function referenzen(int $campaignId): array
+    {
+        $out = [];
+        $this->auth->processUnguarded(function () use ($campaignId, &$out) {
+            try {
+                /** @var CouponCampaignReferenceRepositoryContract $refs */
+                $refs = pluginApp(CouponCampaignReferenceRepositoryContract::class);
+                foreach ($refs->findByCouponCampaignId($campaignId) as $r) {
+                    $a = $this->arr($r);
+                    if (!empty($a['referenceType'])) {
+                        $out[] = ['referenceType' => (string)$a['referenceType'], 'value' => $a['value'] ?? null];
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->err('referenzen.' . $campaignId, $e);
+            }
+        });
+        return $out;
+    }
+
+    /** Feste Zuordnung Stufe -> Kampagne aus der Einstellung pkEinloesenStufen ("10:31,15:32"). */
+    private function stufenEinstellung(): array
+    {
+        $map = [];
+        foreach (explode(',', (string)$this->cfg('pkEinloesenStufen', '')) as $p) {
+            $p = explode(':', trim($p));
+            if (count($p) === 2 && (int)$p[0] > 0 && (int)$p[1] > 0) {
+                $map[(int)$p[0]] = (int)$p[1];
+            }
+        }
+        return $map;
+    }
+
     /** Kampagne fuer eine Stufe (Euro). Die 5-EUR-Vorlage ist fest, andere Stufen werden einmalig als Kopie angelegt. */
     public function kampagne(int $euro, array &$info = []): int
     {
@@ -566,6 +600,19 @@ class PunkteService
         if ($euro === self::SCHRITT) {
             return $tpl;
         }
+        $fest = $this->stufenEinstellung();
+        if (!empty($fest[$euro])) {
+            return $fest[$euro];
+        }
+        $vorlageRefs = $this->referenzen($tpl);
+        $typen = [];
+        foreach ($vorlageRefs as $r) {
+            $typen[$r['referenceType']] = true;
+        }
+        if (count($vorlageRefs) < 3 || count($typen) < 2) {
+            $info['fehler'] = 'Filter der Vorlage nicht lesbar (' . count($vorlageRefs) . ' Referenzen), keine Kopie angelegt';
+            return 0;
+        }
         $key = 'punktspiel/kampagnen.json';
         $map = $this->lesen($key);
         if (!empty($map[(string)$euro]) && (int)($map['vorlage'] ?? 0) === $tpl) {
@@ -575,7 +622,7 @@ class PunkteService
             $map = ['vorlage' => $tpl];
         }
         $neu = 0;
-        $this->auth->processUnguarded(function () use ($tpl, $euro, &$neu, &$info) {
+        $this->auth->processUnguarded(function () use ($tpl, $euro, $vorlageRefs, &$neu, &$info) {
             try {
                 /** @var CouponCampaignRepositoryContract $repo */
                 $repo = pluginApp(CouponCampaignRepositoryContract::class);
@@ -584,7 +631,7 @@ class PunkteService
                 foreach (['description', 'concept', 'redeemType', 'usage', 'startsAt', 'endsAt', 'codeDurationWeeks', 'codeAssignment',
                     'codeLength', 'campaignType', 'couponType', 'discountType', 'includeShipping', 'isPermittedForExternalReferrers',
                     'variable', 'itemDiscountToPay', 'itemDiscountToBuy'] as $k) {
-                    if (array_key_exists($k, $t) && $t[$k] !== null) {
+                    if (array_key_exists($k, $t) && $t[$k] !== null && $t[$k] !== '') {
                         $data[$k] = $t[$k];
                     }
                 }
@@ -600,11 +647,7 @@ class PunkteService
                 /** @var CouponCampaignReferenceRepositoryContract $refs */
                 $refs = pluginApp(CouponCampaignReferenceRepositoryContract::class);
                 $n = 0;
-                foreach ($this->arr($refs->findByCouponCampaignId($tpl)) as $r) {
-                    $r = $this->arr($r);
-                    if (empty($r['referenceType'])) {
-                        continue;
-                    }
+                foreach ($vorlageRefs as $r) {
                     try {
                         $refs->create(['campaignId' => $neu, 'referenceType' => $r['referenceType'], 'value' => $r['value']]);
                         $n++;
@@ -613,6 +656,16 @@ class PunkteService
                     }
                 }
                 $info['referenzen'] = $n;
+                if ($n < count($vorlageRefs)) {
+                    // unvollstaendige Filter: Kopie wieder entfernen, sonst gaelte der Code fuer alles
+                    try {
+                        $repo->delete($neu);
+                    } catch (\Throwable $e) {
+                        $info['loeschFehler'] = $e->getMessage();
+                    }
+                    $info['fehler'] = 'Filter nicht vollstaendig kopiert';
+                    $neu = 0;
+                }
             } catch (\Throwable $e) {
                 $info['fehler'] = $e->getMessage();
                 $this->err('kampagne.' . $euro, $e);
@@ -851,11 +904,12 @@ class PunkteService
             try {
                 $out['kampagne'] = $this->arr(pluginApp(CouponCampaignRepositoryContract::class)->findById($this->vorlage()));
                 unset($out['kampagne']['codes']);
-                $out['referenzen'] = $this->arr(pluginApp(CouponCampaignReferenceRepositoryContract::class)->findByCouponCampaignId($this->vorlage()));
             } catch (\Throwable $e) {
                 $out['fehler'] = $e->getMessage();
             }
         });
+        $out['referenzen'] = $this->referenzen($this->vorlage());
+        $out['festeStufen'] = $this->stufenEinstellung();
         $out['warenkorb'] = $this->warenkorb();
         return $out;
     }
