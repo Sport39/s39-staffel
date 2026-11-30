@@ -625,12 +625,19 @@ class PunkteService
         return $neu;
     }
 
-    private function neuerCode(): string
+    /** Einmal-Code ohne Zufallsfunktionen (Build 2): Mischung aus Zeit, Kontakt, Zaehler und Geheimzahl. */
+    private function neuerCode(int $contactId, int $versuch): string
     {
         $z = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $geheim = (int)$this->cfg('pkCodeGeheimnis', 739214857);
+        $x = (time() * 1103515245 + $contactId * 2654435761 + $versuch * 40503 + $geheim) % 2147483647;
         $c = 'PS';
         for ($i = 0; $i < 12; $i++) {
-            $c .= $z[random_int(0, strlen($z) - 1)];
+            $x = ($x * 48271 + $geheim + $i * 7919) % 2147483647;
+            if ($x < 0) {
+                $x = -$x;
+            }
+            $c .= substr($z, $x % 32, 1);
         }
         return $c;
     }
@@ -705,11 +712,11 @@ class PunkteService
         $code = '';
         $bis = date('c', time() + $this->codeMinuten() * 60);
         $fehler = '';
-        $this->auth->processUnguarded(function () use ($kid, $bis, &$code, &$fehler) {
+        $this->auth->processUnguarded(function () use ($kid, $bis, $contactId, &$code, &$fehler) {
             /** @var CouponCampaignCodeRepositoryContract $codes */
             $codes = pluginApp(CouponCampaignCodeRepositoryContract::class);
             for ($i = 0; $i < 3 && $code === ''; $i++) {
-                $c = $this->neuerCode();
+                $c = $this->neuerCode($contactId, $i);
                 try {
                     $codes->create(['code' => $c, 'campaignId' => $kid, 'expiresAt' => $bis]);
                     $code = $c;
@@ -925,6 +932,17 @@ class PunkteService
             }
         });
         return $out;
+    }
+
+    /** Nur Testkontakte im Testmodus: Korrekturbuchung (z. B. Punkte zum Testen des Einloesens). */
+    public function korrektur(int $contactId, int $punkte, string $text): array
+    {
+        if ($punkte === 0 || $punkte > 5000 || $punkte < -5000) {
+            return ['fehler' => 'Punkte 1 bis 5000'];
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'korrektur', 'punkte' => $punkte, 'status' => 'frei',
+            'ref' => 'korrektur:' . date('YmdHis'), 'text' => $text !== '' ? $text : 'Testkorrektur']);
+        return ['ok' => true, 'stand' => $this->freieSumme($contactId)];
     }
 
     /** Nur Testkontakte: Auftrag nachtraeglich buchen (z. B. zum Testen). */

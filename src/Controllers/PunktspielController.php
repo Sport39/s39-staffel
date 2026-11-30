@@ -141,7 +141,7 @@ class PunktspielController extends Controller
             if (!($c instanceof Contact)) {
                 return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
             }
-            $r = $punkte->zuruecknehmen((int)$c->id, strtoupper(trim((string)$request->get('code', ''))), true);
+            $r = $punkte->zuruecknehmen((int)$c->id, trim((string)$request->get('code', '')), true);
             return $response->json($r, empty($r['fehler']) ? 200 : 422);
         } catch (\Throwable $e) {
             return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
@@ -157,6 +157,20 @@ class PunktspielController extends Controller
                 return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
             }
             return $response->json($punkte->kampagnenInfo());
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/testkorrektur {punkte, text}  nur Testkontakte im Testmodus */
+    public function testkorrektur(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact) || $service->mode() !== 'test' || !$service->allowed((int)$c->id)) {
+                return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
+            }
+            return $response->json($punkte->korrektur((int)$c->id, (int)$request->get('punkte', 0), (string)$request->get('text', '')));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
         }
