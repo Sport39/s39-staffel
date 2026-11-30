@@ -726,7 +726,10 @@ class PunkteService
             }
         });
         if ($code === '') {
-            $this->err('code', new \Exception($fehler));
+            try {
+                $this->getLogger('S39Staffel')->error('S39Staffel::log.error', ['where' => 'punkte.code', 'msg' => $fehler]);
+            } catch (\Throwable $x) {
+            }
             return ['fehler' => 'Das Einlösen hat nicht geklappt. Bitte versuch es noch einmal.', 'info' => $fehler];
         }
         $this->book(['contactId' => $contactId, 'art' => 'einloesen', 'punkte' => -$euro * 100, 'status' => 'frei',
