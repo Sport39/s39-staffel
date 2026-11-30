@@ -21,6 +21,11 @@ class PunkteOrderListener
             if (!empty($res['ok'])) {
                 $this->getLogger('S39Staffel')->info('S39Staffel::log.punkte', array_merge(['orderId' => (int)$order->id], $res));
             }
+            // Ersatz fuer den Cron (Plugin-Crons starten in Set 37 nicht): Lauf bei jedem Auftrag, hoechstens alle 5 Minuten
+            try {
+                $service->lauf('auftrag');
+            } catch (\Throwable $x) {
+            }
         } catch (\Throwable $e) {
             try {
                 $this->getLogger('S39Staffel')->error('S39Staffel::log.error', ['where' => 'punkte.listener', 'msg' => $e->getMessage()]);

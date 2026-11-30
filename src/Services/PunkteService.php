@@ -650,6 +650,10 @@ class PunkteService
         $this->freischalten($contactId);
         $this->verfall($contactId, $this->buchungen($contactId));
         $this->codesPruefen($contactId, 0);
+        try {
+            $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
+        } catch (\Throwable $e) {
+        }
         $list = $this->buchungen($contactId);
         $frei = 0;
         $vor = 0;

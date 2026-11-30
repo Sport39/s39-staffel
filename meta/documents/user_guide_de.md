@@ -82,3 +82,5 @@ Mehrere passende Aktionen: der höchste Faktor zählt, Extrapunkte werden addier
 Shop: `GET /rest/s39staffel/punktspiel/aktion?v=Varianten-IDs` liefert die aktiven Aktionen und je Variante Faktor/Extrapunkte (für die Anzeige auf Artikelseite und im Warenkorb).
 
 Lauf: `GET /rest/s39staffel/punktspiel/lauf` zeigt jetzt `quelle` und `letzterCron` (Zeitpunkt des letzten automatischen Laufs).
+
+Ab 1.0.1: Weil Plugin-Crons in Set 37 bisher nicht starten (auch Mitgliederpreis und Lieferzeit nicht), wird der Punktspiel-Lauf zusätzlich bei jedem neuen Auftrag und bei jedem Aufruf eines Punktekontos angestoßen (höchstens alle 5 Minuten). `quelle` im Lauf zeigt, wer ihn zuletzt gestartet hat (cron, auftrag, konto, rest).
