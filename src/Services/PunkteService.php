@@ -2,6 +2,7 @@
 
 namespace S39Staffel\Services;
 
+use Plenty\Modules\Account\Newsletter\Contracts\NewsletterRepositoryContract;
 use Plenty\Modules\Authorization\Services\AuthHelper;
 use Plenty\Modules\Basket\Contracts\BasketRepositoryContract;
 use Plenty\Modules\Order\Coupon\Campaign\Code\Contracts\CouponCampaignCodeRepositoryContract;
@@ -72,6 +73,7 @@ class PunkteService
 
     private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
     private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
+    private function newsletterPunkte(): int { return max(0, (int)$this->cfg('pkNewsletter', 200)); }
     private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
     private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
     private function verfallMonate(): int { return max(0, (int)$this->cfg('pkVerfallMonate', 24)); }
@@ -203,6 +205,43 @@ class PunkteService
         }
         $this->book(['contactId' => $contactId, 'art' => 'willkommen', 'punkte' => $this->welcome(), 'status' => 'frei',
             'ref' => 'willkommen', 'text' => 'Willkommen beim Punktspiel']);
+    }
+
+    /**
+     * Newsletter-Punkte (einmal je Kontakt, auch nach Ab- und Wiederanmeldung):
+     * sobald ein Newsletter-Empfaenger mit der E-Mail des Kontakts per Double-Opt-in bestaetigt ist.
+     * Rueckgabe: true, wenn die Punkte gebucht sind (jetzt oder frueher).
+     */
+    public function newsletter(int $contactId, string $email): bool
+    {
+        if ($this->findRef($contactId, 'newsletter') !== null) {
+            return true;
+        }
+        $email = trim($email);
+        if ($email === '' || $this->newsletterPunkte() <= 0 || !$this->teilnehmer($contactId)) {
+            return false;
+        }
+        $ok = false;
+        $this->auth->processUnguarded(function () use ($email, &$ok) {
+            try {
+                $repo = pluginApp(NewsletterRepositoryContract::class);
+                foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
+                    $a = $this->arr($r);
+                    $t = (string)($a['confirmedTimestamp'] ?? '');
+                    if ($t !== '' && strpos($t, '0000') !== 0 && strtotime($t) > 0) {
+                        $ok = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->err('newsletter', $e);
+            }
+        });
+        if (!$ok) {
+            return false;
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'newsletter', 'punkte' => $this->newsletterPunkte(), 'status' => 'frei',
+            'ref' => 'newsletter', 'text' => 'Newsletter-Anmeldung bestätigt']);
+        return true;
     }
 
     /* ---------------- Auftraege ---------------- */
@@ -555,13 +594,14 @@ class PunkteService
 
     /* ---------------- Konto ---------------- */
 
-    public function konto(int $contactId): array
+    public function konto(int $contactId, string $email = ''): array
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
             return ['teilnehmer' => false];
         }
         $this->willkommen($contactId);
+        $nl = $this->newsletter($contactId, $email);
         $this->nachholen($contactId);
         $this->stornoPruefen($contactId);
         $this->freischalten($contactId);
@@ -620,6 +660,8 @@ class PunkteService
             'verlauf' => $verlauf,
             'codes' => $codes,
             'einloesenAktiv' => $this->vorlage() > 0,
+            'newsletterPunkte' => $nl,
+            'newsletterWert' => $this->newsletterPunkte(),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
