@@ -54,3 +54,4 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Diagnose (Testkontakt im Testmodus): `GET /rest/s39staffel/punktspiel/kampagne`.
 - Ab 0.9.3: Das Plugin legt eine Stufen-Kopie nur an, wenn es die Filter der Vorlage vollständig lesen und übertragen kann (sonst Fehlermeldung, keine Kopie). Alternativ feste Zuordnung in *pkEinloesenStufen*, z. B. `10:31,15:32`.
 - Ab 0.9.4: Stufen 10–50 € sind als eigene Kampagnen 30–38 angelegt (Kopien von 29 mit gleichen Filtern, Mindestbestellwert = 2 × Wert) und im Plugin hinterlegt. Mehr als 50 € je Einkauf gibt es nicht.
+- Ab 0.9.5: Rückgabe einer Bestellung mit eingelösten Punkten bucht die eingelösten Punkte anteilig zurück (erstatteter Warenwert / Warenwert des Auftrags).
