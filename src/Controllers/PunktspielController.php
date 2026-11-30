@@ -8,6 +8,7 @@ use Plenty\Plugin\Http\Response;
 use Plenty\Modules\Webshop\Contracts\ContactRepositoryContract;
 use Plenty\Modules\Account\Contact\Models\Contact;
 use S39Staffel\Services\PunktspielService;
+use S39Staffel\Services\AktionService;
 use S39Staffel\Services\PunkteService;
 
 /**
@@ -91,6 +92,43 @@ class PunktspielController extends Controller
             return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name], $punkte->konto((int)$c->id, (string)$c->email)));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** GET /rest/s39staffel/punktspiel/aktion?v=1,2,3  aktive Punktspiel-Aktionen und je Variante Faktor/Extrapunkte (auch fuer Gaeste) */
+    public function aktion(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte, AktionService $aktionen)
+    {
+        try {
+            $aktiv = $aktionen->aktiv();
+            $liste = [];
+            foreach ($aktiv as $a) {
+                if ($a['typ'] !== 'verein') {
+                    $liste[] = ['titel' => $a['titel'], 'faktor' => $a['faktor'], 'plus' => $a['plus'], 'bis' => $a['bis'], 'typ' => $a['typ']];
+                }
+            }
+            $je = [];
+            if ($aktiv) {
+                $verein = 0;
+                $c = $contacts->getContact();
+                if ($c instanceof Contact) {
+                    $tn = $punkte->teilnehmer((int)$c->id);
+                    $verein = (int)($tn['vereinId'] ?? 0);
+                }
+                $n = 0;
+                foreach (explode(',', (string)$request->get('v', '')) as $v) {
+                    $vid = (int)$v;
+                    if ($vid <= 0 || isset($je[$vid]) || $n++ >= 50) {
+                        continue;
+                    }
+                    $f = $aktionen->fuer($vid, $verein, 0, $aktiv);
+                    if ($f['faktor'] > 1 || $f['plus'] > 0) {
+                        $je[$vid] = $f;
+                    }
+                }
+            }
+            return $response->json(['aktionen' => $liste, 'je' => (object)$je]);
+        } catch (\Throwable $e) {
+            return $response->json(['aktionen' => [], 'je' => (object)[], 'error' => $e->getMessage()]);
         }
     }
 

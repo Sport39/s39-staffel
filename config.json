@@ -362,6 +362,86 @@
             "defaultValue": "120"
           }
         },
+        "pkAktion1": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 1: von;bis;Faktor;gilt für;Titel – z. B. 2026-12-01;2026-12-24;x2;kat:123;Doppelte Punkte im Advent (Faktor x2/x3 oder +300 je Stück; gilt für: alle, kat:IDs, marke:Namen, art:IDs, var:IDs, verein:ID)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion2": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 2 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion3": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 3 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion4": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 4 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion5": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 5 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion6": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 6 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion7": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 7 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion8": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 8 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion9": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 9 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkAktion10": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel-Aktion 10 (Format wie Aktion 1)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "log": {
           "type": "selectBox",
           "required": false,
