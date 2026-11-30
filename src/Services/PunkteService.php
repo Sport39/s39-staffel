@@ -414,6 +414,44 @@ class PunkteService
         return $p;
     }
 
+    /**
+     * Stornierte Bestellung (Status 8.x), in der Punkte eingeloest wurden: eingeloeste Punkte zurueck.
+     * Geprueft werden Einloesungen der letzten 60 Tage, je Auftrag einmal.
+     */
+    public function stornoPruefen(int $contactId): int
+    {
+        $n = 0;
+        $grenze = time() - 60 * 86400;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'einloesen' || $b->status !== 'frei' || $b->orderId <= 0 || strtotime($b->createdAt) < $grenze) {
+                continue;
+            }
+            $ref = 'einloesen-storno:' . $b->orderId;
+            if ($this->findRef($contactId, $ref) !== null) {
+                continue;
+            }
+            $zurueck = 0;
+            foreach ($this->buchungen($contactId) as $e) {
+                if ($e->art === 'erstattung' && $e->orderId === $b->orderId && $e->punkte > 0 && $e->status === 'frei') {
+                    $zurueck += $e->punkte;
+                }
+            }
+            $offen = -$b->punkte - $zurueck;
+            if ($offen <= 0) {
+                continue;
+            }
+            $o = $this->loadOrder((int)$b->orderId);
+            $status = (float)($o['statusId'] ?? 0);
+            if (!$o || $status < 8 || $status >= 9) {
+                continue;
+            }
+            $this->book(['contactId' => $contactId, 'art' => 'erstattung', 'punkte' => $offen, 'status' => 'frei', 'orderId' => (int)$b->orderId,
+                'ref' => $ref, 'text' => 'Eingelöste Punkte zurück (Bestellung ' . $b->orderId . ' storniert)']);
+            $n++;
+        }
+        return $n;
+    }
+
     /* ---------------- Freischalten / Verfall ---------------- */
 
     /** Faellige vorgemerkte Buchungen eines Kontakts pruefen. */
@@ -511,6 +549,7 @@ class PunkteService
         }
         $this->willkommen($contactId);
         $this->nachholen($contactId);
+        $this->stornoPruefen($contactId);
         $this->freischalten($contactId);
         $this->verfall($contactId, $this->buchungen($contactId));
         $this->codesPruefen($contactId, 0);
