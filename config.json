@@ -354,6 +354,22 @@
             "defaultValue": "100"
           }
         },
+        "pkWerben": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Freunde werben – Punkte für Werber und Geworbenen (je)",
+          "options": {
+            "defaultValue": "100"
+          }
+        },
+        "pkWerbenNeuTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Freunde werben – Kundenkonto höchstens so viele Tage vor der Anmeldung angelegt (Neukunde)",
+          "options": {
+            "defaultValue": "30"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,
