@@ -345,7 +345,23 @@ class PunktspielService
     /**
      * @param string|int $verein Kategorie-ID eines Partnervereins oder "nicht"
      */
-    public function anmelden(int $contactId, int $classId, $verein, string $freitext): array
+    /** Persoenlicher Werbe-Code eines Teilnehmers: Kontakt-ID + Pruefzahl, z. B. "2450x412". */
+    public function werbeCode(int $contactId): string
+    {
+        return $contactId . 'x' . (($contactId * 7919 + 13) % 997);
+    }
+
+    /** Werbe-Code pruefen -> Kontakt-ID des Werbers (0 = ungueltig). */
+    public function werberAusCode(string $code): int
+    {
+        if (!preg_match('/^(\d{1,9})x(\d{1,3})$/', trim($code), $m)) {
+            return 0;
+        }
+        $cid = (int)$m[1];
+        return $cid > 0 && $this->werbeCode($cid) === trim($code) ? $cid : 0;
+    }
+
+    public function anmelden(int $contactId, int $classId, $verein, string $freitext, string $werbeCode = ''): array
     {
         if (!$this->allowed($contactId)) {
             return ['ok' => false, 'error' => 'Punktspiel ist noch nicht freigeschaltet.'];
@@ -365,6 +381,12 @@ class PunktspielService
 
         $s = $this->load($this->key($contactId));
         $now = date('c');
+        if (empty($s['seit']) && $werbeCode !== '') {
+            $w = $this->werberAusCode($werbeCode);
+            if ($w > 0 && $w !== $contactId && !empty($this->anmeldung($w))) {
+                $s['werber'] = $w; // nur bei der ersten Anmeldung
+            }
+        }
         $s['seit'] = $s['seit'] ?? $now;
         $s['geaendert'] = $now;
         $s['agb'] = self::AGB_VERSION;
@@ -433,6 +455,20 @@ class PunktspielService
             'hinweise' => $err,
             'status' => $this->status($contactId, $newClass),
         ];
+    }
+
+    /** Anlagedatum des Kontakts (fuer "nur Neukunden" beim Freunde werben). */
+    public function kontaktAngelegt(int $contactId): string
+    {
+        $out = '';
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $c = $this->contacts->findContactById($contactId);
+                $out = (string)($c->createdAt ?? '');
+            } catch (\Throwable $e) {
+            }
+        });
+        return $out;
     }
 
     /** Gespeicherte Anmeldung eines Kontakts (leer = nicht angemeldet). */

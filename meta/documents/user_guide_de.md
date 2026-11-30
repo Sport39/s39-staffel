@@ -95,3 +95,10 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 - **Geburtstag:** `pkGeburtstag` (Standard 250) einmal je Kalenderjahr, gutgeschrieben beim Kontoaufruf am Geburtstag oder bis 30 Tage danach (Geburtstag aus dem Kundenkonto). Konto liefert `geburtstag` {bekannt, gebucht, punkte}.
 - **Stempelkarte:** je freigeschaltetem Einkauf ab `pkStempelMin` (50 €) ein Stempel, je `pkStempelAnzahl` (3) Stempel `pkStempelPunkte` (100). Konto liefert `stempelkarte` {stempel, offen (noch vorgemerkt), ziel, punkte, ab, karten}.
 - **Mannschaftskasse:** 2 % jetzt nur auf die Einkaufspunkte (Warenwert × 2), nicht auf Aktions-/Abholpunkte.
+
+### Freunde werben (ab 1.3.0)
+
+- Jeder Teilnehmer hat einen Werbe-Code (Kontakt-ID + Prüfzahl, z. B. `2450x412`), Konto liefert `werben` {code, punkte, geworben}. Link im Shop: `/punktspiel/?w=CODE`.
+- Wer sich mit dem Code **zum ersten Mal** beim Punktspiel anmeldet (`POST /rest/s39staffel/punktspiel` mit `werber`), wird dem Werber zugeordnet. Eigener Code zählt nicht.
+- Sobald der erste Einkauf des Geworbenen freigeschaltet ist (30 Tage, ohne Rückgabe), bekommen beide `pkWerben` (100) Punkte. Nur Neukunden: Kundenkonto höchstens `pkWerbenNeuTage` (30) vor der Anmeldung angelegt; sonst Vermerk ohne Punkte.
+- Nicht geprüft wird: gleiche Anschrift (laut Konzept gewünscht, noch offen).

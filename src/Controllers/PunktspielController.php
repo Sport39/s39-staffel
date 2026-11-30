@@ -67,7 +67,7 @@ class PunktspielController extends Controller
             if ($verein === '') {
                 return $response->json(['ok' => false, 'error' => 'Bitte einen Verein wählen.'], 400);
             }
-            $out = $service->anmelden((int)$c->id, (int)$c->classId, $verein, (string)$request->get('freitext', ''));
+            $out = $service->anmelden((int)$c->id, (int)$c->classId, $verein, (string)$request->get('freitext', ''), (string)$request->get('werber', ''));
             if (!empty($out['ok'])) {
                 try {
                     pluginApp(PunkteService::class)->willkommen((int)$c->id);

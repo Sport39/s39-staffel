@@ -80,6 +80,8 @@ class PunkteService
     private function stempelMin(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkStempelMin', 50))); }
     private function stempelAnzahl(): int { return max(1, (int)$this->cfg('pkStempelAnzahl', 3)); }
     private function stempelPunkte(): int { return max(0, (int)$this->cfg('pkStempelPunkte', 100)); }
+    private function werbenPunkte(): int { return max(0, (int)$this->cfg('pkWerben', 100)); }
+    private function werbenNeuTage(): int { return max(0, (int)$this->cfg('pkWerbenNeuTage', 30)); }
     private $abholCache = [];
     private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
     private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
@@ -701,8 +703,39 @@ class PunkteService
             $this->update($b);
             $n++;
             $this->vereinsanteil($b);
+            $this->werbenPruefen($contactId);
         }
         return $n;
+    }
+
+    /**
+     * Freunde werben: beim ersten freigeschalteten Einkauf des Geworbenen bekommen
+     * Geworbener und Werber je pkWerben Punkte. Nur Neukunden: Kundenkonto hoechstens
+     * pkWerbenNeuTage vor der Punktspiel-Anmeldung angelegt. Werber muss Teilnehmer sein.
+     */
+    public function werbenPruefen(int $contactId): void
+    {
+        if ($this->werbenPunkte() <= 0 || $this->findRef($contactId, 'geworben') !== null) {
+            return;
+        }
+        $tn = $this->teilnehmer($contactId);
+        $werber = (int)($tn['werber'] ?? 0);
+        if ($werber <= 0 || $werber === $contactId || !$this->teilnehmer($werber)) {
+            return;
+        }
+        $angelegt = strtotime($this->punktspiel->kontaktAngelegt($contactId));
+        $seit = strtotime((string)($tn['seit'] ?? ''));
+        if (!$angelegt || !$seit || $seit - $angelegt > $this->werbenNeuTage() * 86400) {
+            $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => 0, 'status' => 'frei',
+                'ref' => 'geworben', 'text' => 'Freunde werben: kein Neukunde, keine Punkte']);
+            return;
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
+            'ref' => 'geworben', 'text' => 'Willkommensbonus: von einem Freund geworben']);
+        if ($this->findRef($werber, 'werben:' . $contactId) === null) {
+            $this->book(['contactId' => $werber, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
+                'ref' => 'werben:' . $contactId, 'text' => 'Freund geworben: erster Einkauf freigeschaltet']);
+        }
     }
 
     private function vereinsanteil(PunkteBuchung $kauf): void
@@ -779,6 +812,12 @@ class PunkteService
         $this->verfall($contactId, $this->buchungen($contactId));
         $this->codesPruefen($contactId, 0);
         $gb = $this->geburtstag($contactId, $geburtstag);
+        $geworben = 0;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art === 'aktion' && strpos($b->ref, 'werben:') === 0) {
+                $geworben++;
+            }
+        }
         $st = $this->stempel($contactId);
         try {
             $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
@@ -842,6 +881,7 @@ class PunkteService
             'geburtstag' => $gb,
             'stempelkarte' => $st,
             'abholPunkte' => $this->abholPunkte(),
+            'werben' => ['code' => $this->punktspiel->werbeCode($contactId), 'punkte' => $this->werbenPunkte(), 'geworben' => $geworben],
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
