@@ -298,6 +298,14 @@
             "defaultValue": "200"
           }
         },
+        "pkNewsletter": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Punkte für die bestätigte Newsletter-Anmeldung (einmal je Kunde)",
+          "options": {
+            "defaultValue": "200"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,

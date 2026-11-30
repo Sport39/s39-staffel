@@ -88,7 +88,7 @@ class PunktspielController extends Controller
                 return $response->json(['angemeldetImShop' => false]);
             }
             $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
-            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name], $punkte->konto((int)$c->id)));
+            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name], $punkte->konto((int)$c->id, (string)$c->email)));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
         }
