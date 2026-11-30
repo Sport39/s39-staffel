@@ -57,3 +57,4 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Ab 0.9.5: Rückgabe einer Bestellung mit eingelösten Punkten bucht die eingelösten Punkte anteilig zurück (erstatteter Warenwert / Warenwert des Auftrags).
 - Ab 0.9.6: Wird eine Bestellung mit eingelösten Punkten storniert (Status 8.x), gehen die eingelösten Punkte beim nächsten Kontoaufruf zurück.
 - Ab 0.9.7: Vorgemerkte Kaufpunkte einer stornierten Bestellung werden beim nächsten Kontoaufruf sofort als „storniert“ ausgebucht (nicht erst nach 30 Tagen).
+- Ab 0.9.8: Der Punktspiel-Lauf startet automatisch alle 15 Minuten (Cron „PunkteCron“): fällige Punkte freischalten, abgelaufene Einlöse-Codes sperren und Punkte zurückgeben. Letzter Lauf steht in `punktspiel/lauf.json`; `GET /rest/s39staffel/punktspiel/lauf` zeigt ihn („zu frueh“ + letzter), wenn er weniger als 5 Minuten her ist.

@@ -18,6 +18,7 @@ use Plenty\Modules\Cron\Services\CronContainer;
 use S39Staffel\Crons\AvailabilityCron;
 use S39Staffel\Crons\AvailabilityFullCron;
 use S39Staffel\Crons\MemberPriceCron;
+use S39Staffel\Crons\PunkteCron;
 
 /**
  * Staffelpreise ueber alle Varianten (Groessen) eines Artikels.
@@ -44,6 +45,9 @@ class S39StaffelServiceProvider extends ServiceProvider
 
         // Mitgliederpreis Shop (Punktspiel), siehe MemberPriceService
         $cron->add(CronContainer::EVERY_FIFTEEN_MINUTES, MemberPriceCron::class);
+
+        // Punktspiel: Punkte freischalten, abgelaufene Einloese-Codes zuruecknehmen
+        $cron->add(CronContainer::EVERY_FIFTEEN_MINUTES, PunkteCron::class);
 
         $dispatcher->listen(BeforeBasketItemAdd::class, BeforeBasketItemChanged::class);
         $dispatcher->listen(BeforeBasketItemUpdate::class, BeforeBasketItemChanged::class);
