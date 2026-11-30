@@ -294,6 +294,37 @@ class PunkteService
         return (int)($o['parentOrder']['id'] ?? 0);
     }
 
+    /** Artikelposten mit anteiligem Wert nach Rabatt (fuer Aktionen). */
+    public function posten(array $o, float $wert): array
+    {
+        $roh = [];
+        $summe = 0.0;
+        foreach (($o['orderItems'] ?? []) as $it) {
+            $type = (int)($it['typeId'] ?? 0);
+            if (!in_array($type, [1, 2, 9, 13], true) || preg_match('/gutschein|geschenkkarte|gift ?card/i', (string)($it['orderItemName'] ?? ''))) {
+                continue;
+            }
+            $am = $it['amounts'][0] ?? [];
+            foreach (($it['amounts'] ?? []) as $a) {
+                if (!empty($a['isSystemCurrency'])) {
+                    $am = $a;
+                }
+            }
+            $qty = (float)($it['quantity'] ?? 0);
+            $w = (float)($am['priceGross'] ?? 0) * $qty;
+            if ($w <= 0) {
+                continue;
+            }
+            $roh[] = ['vid' => (int)($it['itemVariationId'] ?? 0), 'menge' => $qty, 'wert' => $w];
+            $summe += $w;
+        }
+        $anteil = $summe > 0 ? min(1.0, $wert / $summe) : 0.0;
+        foreach ($roh as $i => $r) {
+            $roh[$i]['wert'] = round($r['wert'] * $anteil, 2);
+        }
+        return $roh;
+    }
+
     /** Warenwert brutto in Euro: Artikel + Rabatt-Gutscheine, ohne Versand, ohne Gutscheinkaeufe. */
     public function warenwert(array $o): float
     {
@@ -357,11 +388,23 @@ class PunkteService
         if ($p <= 0) {
             return ['skip' => 'kein Warenwert'];
         }
+        // Aktionen (Mehrfach-/Extrapunkte) zum Bestellzeitpunkt
+        $zusatz = ['punkte' => 0, 'titel' => []];
+        try {
+            $zusatz = pluginApp(AktionService::class)->zusatz($this->posten($o, $wert), $this->rate(), (int)($tn['vereinId'] ?? 0), strtotime($created));
+        } catch (\Throwable $e) {
+            $this->err('aktion', $e);
+        }
+        $text = 'Einkauf ' . $orderId;
+        if ($zusatz['punkte'] > 0) {
+            $p += $zusatz['punkte'];
+            $text .= ' (inkl. +' . $zusatz['punkte'] . ' Aktionspunkte: ' . implode(', ', $zusatz['titel']) . ')';
+        }
         $frei = date('c', strtotime($created) + $this->releaseDays() * 86400);
         $this->book(['contactId' => $cid, 'vereinId' => (int)($tn['vereinId'] ?? 0), 'art' => 'kauf', 'punkte' => $p,
             'status' => 'vorgemerkt', 'orderId' => $orderId, 'ref' => $ref, 'betrag' => $wert, 'freiAb' => $frei,
-            'createdAt' => date('c', strtotime($created)), 'text' => 'Einkauf ' . $orderId]);
-        return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert];
+            'createdAt' => date('c', strtotime($created)), 'text' => $text]);
+        return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert, 'aktion' => $zusatz];
     }
 
     /** Gutschrift zu einem Auftrag: Punkte anteilig abziehen (hoechstens die Punkte des Auftrags). */
@@ -1062,7 +1105,7 @@ class PunkteService
     /* ---------------- Lauf ---------------- */
 
     /** Alle faelligen Buchungen pruefen (hoechstens alle 5 Minuten). */
-    public function lauf(): array
+    public function lauf(string $quelle = 'rest'): array
     {
         $key = 'punktspiel/lauf.json';
         $last = [];
@@ -1072,7 +1115,7 @@ class PunkteService
             }
         } catch (\Throwable $e) {
         }
-        if (!empty($last['am']) && time() - strtotime((string)$last['am']) < 300) {
+        if ($quelle !== 'cron' && !empty($last['am']) && time() - strtotime((string)$last['am']) < 300) {
             return ['skip' => 'zu frueh', 'letzter' => $last];
         }
         $contacts = [];
@@ -1101,7 +1144,8 @@ class PunkteService
         foreach (array_keys($codesFaellig) as $cid) {
             $zurueck += $this->codesPruefen((int)$cid, 0);
         }
-        $out = ['am' => $this->now(), 'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck];
+        $out = ['am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
+            'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck];
         try {
             $this->storage->uploadObject(self::PLUGIN, $key, json_encode($out), false);
         } catch (\Throwable $e) {

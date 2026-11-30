@@ -15,7 +15,7 @@ class PunkteCron extends CronHandler
     public function handle(PunkteService $punkte)
     {
         try {
-            $punkte->lauf();
+            $punkte->lauf('cron');
         } catch (\Throwable $e) {
         }
     }

@@ -59,3 +59,26 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Ab 0.9.7: Vorgemerkte Kaufpunkte einer stornierten Bestellung werden beim nächsten Kontoaufruf sofort als „storniert“ ausgebucht (nicht erst nach 30 Tagen).
 - Ab 0.9.8: Der Punktspiel-Lauf startet automatisch alle 15 Minuten (Cron „PunkteCron“): fällige Punkte freischalten, abgelaufene Einlöse-Codes sperren und Punkte zurückgeben. Letzter Lauf steht in `punktspiel/lauf.json`; `GET /rest/s39staffel/punktspiel/lauf` zeigt ihn („zu frueh“ + letzter), wenn er weniger als 5 Minuten her ist.
 - Ab 0.9.9: Newsletter-Punkte (Einstellung `pkNewsletter`, Standard 200): einmal je Kunde, sobald ein Newsletter-Empfänger mit der E-Mail des Kontos per Double-Opt-in bestätigt ist (Prüfung beim Kontoaufruf). Auch wer schon vor der Punktspiel-Anmeldung bestätigt hatte, bekommt sie. Konto liefert `newsletterPunkte` (schon bekommen) und `newsletterWert`.
+
+### Punktspiel-Aktionen (ab 1.0.0)
+
+In den Einstellungen gibt es 10 Felder **Punktspiel-Aktion 1–10**. Je Feld eine Aktion im Format
+
+`von;bis;Faktor;gilt für;Titel`
+
+- **von/bis:** Datum JJJJ-MM-TT, beide Tage einschließlich. „bis“ darf leer bleiben (offen).
+- **Faktor:** `x2`, `x3` … (Mehrfachpunkte) oder `+300` (Extrapunkte je Stück).
+- **gilt für:** `alle` · `kat:12,34` (inkl. Unterkategorien) · `marke:Asics,Kempa` (Groß/klein egal) · `art:22072` (Artikel-ID) · `var:356408` (Varianten-ID) · `verein:476` (Mitglieder dieses Partnervereins, z. B. Erfolgswoche).
+- **Titel:** erscheint im Shop und im Punkteverlauf.
+
+Beispiele:
+- `2026-12-01;2026-12-24;x2;alle;Doppelte Punkte im Advent`
+- `2027-01-15;2027-02-15;x2;kat:123;Doppelte Punkte auf Hallenschuhe`
+- `2026-12-01;;+300;art:22072;+300 Bonuspunkte`
+- `2027-03-01;2027-03-07;x2;verein:476;Erfolgswoche Barleber HC`
+
+Mehrere passende Aktionen: der höchste Faktor zählt, Extrapunkte werden addiert. Die Zusatzpunkte stecken in der Einkaufsbuchung („Einkauf 12345 (inkl. +38 Aktionspunkte: …)“) und werden wie normale Kaufpunkte vorgemerkt, freigeschaltet, bei Rückgabe anteilig und bei Storno ganz abgezogen. Maßgeblich ist das Bestelldatum. Gutscheinkäufe zählen nicht; Rabatte werden anteilig auf die Artikel verteilt.
+
+Shop: `GET /rest/s39staffel/punktspiel/aktion?v=Varianten-IDs` liefert die aktiven Aktionen und je Variante Faktor/Extrapunkte (für die Anzeige auf Artikelseite und im Warenkorb).
+
+Lauf: `GET /rest/s39staffel/punktspiel/lauf` zeigt jetzt `quelle` und `letzterCron` (Zeitpunkt des letzten automatischen Laufs).
