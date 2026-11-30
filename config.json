@@ -306,6 +306,54 @@
             "defaultValue": "200"
           }
         },
+        "pkAbholPunkte": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Extrapunkte bei Abholung im Laden (Online-Bestellung)",
+          "options": {
+            "defaultValue": "50"
+          }
+        },
+        "pkAbholProfile": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Versandprofil-IDs für Abholung (kommagetrennt, leer = Profilname enthält „Abhol“)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkGeburtstag": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Geburtstagspunkte (einmal im Jahr, bis 30 Tage nach dem Geburtstag beim Kontoaufruf)",
+          "options": {
+            "defaultValue": "250"
+          }
+        },
+        "pkStempelMin": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Stempelkarte – Mindestwert je Einkauf in Euro",
+          "options": {
+            "defaultValue": "50"
+          }
+        },
+        "pkStempelAnzahl": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Stempelkarte – Einkäufe für eine volle Karte",
+          "options": {
+            "defaultValue": "3"
+          }
+        },
+        "pkStempelPunkte": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Stempelkarte – Punkte für eine volle Karte",
+          "options": {
+            "defaultValue": "100"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,
