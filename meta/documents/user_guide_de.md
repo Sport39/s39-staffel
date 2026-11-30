@@ -52,3 +52,4 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - `POST /rest/s39staffel/punktspiel/einloesen {euro, warenkorb}`: erzeugt einen Einmal-Code (PS…), zieht die Punkte sofort ab und legt den Code in den Warenkorb (warenkorb=0: Code für die Kasse).
 - Nicht genutzte Codes werden nach *pkEinloesenMinuten* (Standard 120) gesperrt, die Punkte gehen zurück (beim Kontoaufruf und im Lauf). `POST …/einloesen/zurueck {code}` nimmt einen Code sofort zurück.
 - Diagnose (Testkontakt im Testmodus): `GET /rest/s39staffel/punktspiel/kampagne`.
+- Ab 0.9.3: Das Plugin legt eine Stufen-Kopie nur an, wenn es die Filter der Vorlage vollständig lesen und übertragen kann (sonst Fehlermeldung, keine Kopie). Alternativ feste Zuordnung in *pkEinloesenStufen*, z. B. `10:31,15:32`.

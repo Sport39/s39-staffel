@@ -338,6 +338,14 @@
             "defaultValue": "29"
           }
         },
+        "pkEinloesenStufen": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: feste Kampagnen je Stufe, z. B. 10:31,15:32 (leer = Plugin legt Kopien der Vorlage an)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "pkEinloesenMinuten": {
           "type": "text",
           "required": false,
