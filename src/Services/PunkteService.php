@@ -4,6 +4,7 @@ namespace S39Staffel\Services;
 
 use Plenty\Modules\Account\Newsletter\Contracts\NewsletterRepositoryContract;
 use Plenty\Modules\Authorization\Services\AuthHelper;
+use Plenty\Modules\Order\Shipping\Contracts\ParcelServicePresetRepositoryContract;
 use Plenty\Modules\Basket\Contracts\BasketRepositoryContract;
 use Plenty\Modules\Order\Coupon\Campaign\Code\Contracts\CouponCampaignCodeRepositoryContract;
 use Plenty\Modules\Order\Coupon\Campaign\Contracts\CouponCampaignRepositoryContract;
@@ -74,6 +75,12 @@ class PunkteService
     private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
     private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
     private function newsletterPunkte(): int { return max(0, (int)$this->cfg('pkNewsletter', 200)); }
+    private function abholPunkte(): int { return max(0, (int)$this->cfg('pkAbholPunkte', 50)); }
+    private function geburtstagPunkte(): int { return max(0, (int)$this->cfg('pkGeburtstag', 250)); }
+    private function stempelMin(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkStempelMin', 50))); }
+    private function stempelAnzahl(): int { return max(1, (int)$this->cfg('pkStempelAnzahl', 3)); }
+    private function stempelPunkte(): int { return max(0, (int)$this->cfg('pkStempelPunkte', 100)); }
+    private $abholCache = [];
     private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
     private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
     private function verfallMonate(): int { return max(0, (int)$this->cfg('pkVerfallMonate', 24)); }
@@ -294,6 +301,119 @@ class PunkteService
         return (int)($o['parentOrder']['id'] ?? 0);
     }
 
+    /** Versandprofil des Auftrags (Eigenschaft Typ 2). */
+    private function versandprofil(array $o): int
+    {
+        if (!empty($o['shippingProfileId'])) {
+            return (int)$o['shippingProfileId'];
+        }
+        foreach (($o['properties'] ?? []) as $p) {
+            if ((int)($p['typeId'] ?? 0) === 2) {
+                return (int)($p['value'] ?? 0);
+            }
+        }
+        return 0;
+    }
+
+    /** Abholung im Laden: Versandprofil-ID laut pkAbholProfile, sonst Profilname mit "abhol". */
+    public function istAbholung(array $o): bool
+    {
+        $id = $this->versandprofil($o);
+        if ($id <= 0) {
+            return false;
+        }
+        $liste = trim((string)$this->cfg('pkAbholProfile', ''));
+        if ($liste !== '') {
+            foreach (explode(',', $liste) as $x) {
+                if ((int)trim($x) === $id) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        if (!isset($this->abholCache[$id])) {
+            $name = '';
+            $this->auth->processUnguarded(function () use ($id, &$name) {
+                try {
+                    $pr = $this->arr(pluginApp(ParcelServicePresetRepositoryContract::class)->getPresetById($id));
+                    $name = (string)($pr['backendName'] ?? '');
+                    foreach (($pr['parcelServicePresetNames'] ?? []) as $n) {
+                        $name .= ' ' . (string)($n['name'] ?? '');
+                    }
+                } catch (\Throwable $e) {
+                }
+            });
+            $this->abholCache[$id] = (bool)preg_match('/abhol/i', $name);
+        }
+        return $this->abholCache[$id];
+    }
+
+    /**
+     * Geburtstagspunkte: einmal je Kalenderjahr, gutgeschrieben beim Kontoaufruf
+     * am Geburtstag oder bis 30 Tage danach. $geburtstag z. B. "1990-05-17..." aus dem Kontakt.
+     */
+    public function geburtstag(int $contactId, string $geburtstag): array
+    {
+        $out = ['bekannt' => false, 'gebucht' => false, 'punkte' => $this->geburtstagPunkte()];
+        if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $geburtstag, $m) || (int)$m[1] < 1900 || (int)$m[2] < 1 || (int)$m[3] < 1) {
+            return $out;
+        }
+        $out['bekannt'] = true;
+        $heute = strtotime(date('Y-m-d'));
+        foreach ([(int)date('Y'), (int)date('Y') - 1] as $jahr) {
+            $tag = strtotime($jahr . '-' . $m[2] . '-' . $m[3]);
+            if ($tag === false) {
+                continue;
+            }
+            $ref = 'geburtstag:' . $jahr;
+            if ($this->findRef($contactId, $ref) !== null) {
+                if ($jahr === (int)date('Y')) {
+                    $out['gebucht'] = true;
+                }
+                continue;
+            }
+            if ($heute >= $tag && $heute - $tag <= 30 * 86400 && $this->geburtstagPunkte() > 0) {
+                $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->geburtstagPunkte(), 'status' => 'frei',
+                    'ref' => $ref, 'text' => 'Alles Gute zum Geburtstag!']);
+                if ($jahr === (int)date('Y')) {
+                    $out['gebucht'] = true;
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * Stempelkarte: je freigeschaltetem Einkauf ab pkStempelMin Euro ein Stempel,
+     * je pkStempelAnzahl Stempel einmal pkStempelPunkte.
+     */
+    public function stempel(int $contactId): array
+    {
+        $voll = 0;
+        $offen = 0;
+        $belohnt = 0;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art === 'kauf' && (float)$b->betrag >= $this->stempelMin() && $b->punkte > 0) {
+                if ($b->status === 'frei') {
+                    $voll++;
+                } elseif ($b->status === 'vorgemerkt') {
+                    $offen++;
+                }
+            }
+            if ($b->art === 'aktion' && strpos($b->ref, 'stempel:') === 0) {
+                $belohnt++;
+            }
+        }
+        $n = $this->stempelAnzahl();
+        $karten = (int)floor($voll / $n);
+        for ($k = $belohnt + 1; $k <= $karten && $this->stempelPunkte() > 0; $k++) {
+            $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->stempelPunkte(), 'status' => 'frei',
+                'ref' => 'stempel:' . $k, 'text' => 'Stempelkarte voll (' . $n . ' Einkäufe ab ' . (int)$this->stempelMin() . ' €)']);
+        }
+        return ['stempel' => $voll - $karten * $n, 'offen' => $offen, 'ziel' => $n, 'punkte' => $this->stempelPunkte(),
+            'ab' => $this->stempelMin(), 'karten' => $karten];
+    }
+
     /** Artikelposten mit anteiligem Wert nach Rabatt (fuer Aktionen). */
     public function posten(array $o, float $wert): array
     {
@@ -394,6 +514,10 @@ class PunkteService
             $zusatz = pluginApp(AktionService::class)->zusatz($this->posten($o, $wert), $this->rate(), (int)($tn['vereinId'] ?? 0), strtotime($created));
         } catch (\Throwable $e) {
             $this->err('aktion', $e);
+        }
+        if ($this->abholPunkte() > 0 && (int)floor((float)($o['referrerId'] ?? 0)) === 1 && $this->istAbholung($o)) {
+            $zusatz['punkte'] += $this->abholPunkte();
+            $zusatz['titel'][] = 'Abholung im Laden';
         }
         $text = 'Einkauf ' . $orderId;
         if ($zusatz['punkte'] > 0) {
@@ -587,7 +711,11 @@ class PunkteService
         if ($vid <= 0 || $kauf->punkte <= 0 || $this->vereinPct() <= 0) {
             return;
         }
-        $p = (int)round($kauf->punkte * $this->vereinPct() / 100);
+        $basis = (int)$kauf->punkte;
+        if ((float)$kauf->betrag > 0) {
+            $basis = min($basis, (int)floor((float)$kauf->betrag) * $this->rate()); // ohne Aktions-/Abholpunkte
+        }
+        $p = (int)round($basis * $this->vereinPct() / 100);
         if ($p <= 0) {
             return;
         }
@@ -637,7 +765,7 @@ class PunkteService
 
     /* ---------------- Konto ---------------- */
 
-    public function konto(int $contactId, string $email = ''): array
+    public function konto(int $contactId, string $email = '', string $geburtstag = ''): array
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
@@ -650,6 +778,8 @@ class PunkteService
         $this->freischalten($contactId);
         $this->verfall($contactId, $this->buchungen($contactId));
         $this->codesPruefen($contactId, 0);
+        $gb = $this->geburtstag($contactId, $geburtstag);
+        $st = $this->stempel($contactId);
         try {
             $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
         } catch (\Throwable $e) {
@@ -709,6 +839,9 @@ class PunkteService
             'einloesenAktiv' => $this->vorlage() > 0,
             'newsletterPunkte' => $nl,
             'newsletterWert' => $this->newsletterPunkte(),
+            'geburtstag' => $gb,
+            'stempelkarte' => $st,
+            'abholPunkte' => $this->abholPunkte(),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }

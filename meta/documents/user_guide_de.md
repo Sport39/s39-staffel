@@ -88,3 +88,10 @@ Ab 1.0.1: Weil Plugin-Crons in Set 37 bisher nicht starten (auch Mitgliederpreis
 ### Takt (ab 1.1.0) – Ersatz für die Crons
 
 Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei jedem Aufruf höchstens einen fälligen Job: Punktspiel-Lauf, Lieferzeit (alle 15 Min., täglich ab 3 Uhr Volllauf), Mitgliederpreis (alle 15 Min.). Jobs mit Modus „Aus“ tun nichts. Sperre 3 Minuten, solange ein Job läuft. `?nur=stand` zeigt nur, wann welcher Job zuletzt lief. Die Adresse muss regelmäßig aufgerufen werden (z. B. alle 5 Minuten durch einen Cronjob auf dem Strato-Server oder einen Taktgeber im Shop).
+
+### Zusatzaktionen (ab 1.2.0)
+
+- **Abholung im Laden:** Online-Bestellung (Herkunft 1) mit Versandprofil „Abholung/Selbstabholer“ bekommt `pkAbholPunkte` (Standard 50) zusätzlich, eingerechnet in die Einkaufsbuchung („inkl. +50 Aktionspunkte: Abholung im Laden“). Erkennung über `pkAbholProfile` (IDs) oder, wenn leer, über den Profilnamen mit „abhol“.
+- **Geburtstag:** `pkGeburtstag` (Standard 250) einmal je Kalenderjahr, gutgeschrieben beim Kontoaufruf am Geburtstag oder bis 30 Tage danach (Geburtstag aus dem Kundenkonto). Konto liefert `geburtstag` {bekannt, gebucht, punkte}.
+- **Stempelkarte:** je freigeschaltetem Einkauf ab `pkStempelMin` (50 €) ein Stempel, je `pkStempelAnzahl` (3) Stempel `pkStempelPunkte` (100). Konto liefert `stempelkarte` {stempel, offen (noch vorgemerkt), ziel, punkte, ab, karten}.
+- **Mannschaftskasse:** 2 % jetzt nur auf die Einkaufspunkte (Warenwert × 2), nicht auf Aktions-/Abholpunkte.
