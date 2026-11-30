@@ -84,3 +84,7 @@ Shop: `GET /rest/s39staffel/punktspiel/aktion?v=Varianten-IDs` liefert die aktiv
 Lauf: `GET /rest/s39staffel/punktspiel/lauf` zeigt jetzt `quelle` und `letzterCron` (Zeitpunkt des letzten automatischen Laufs).
 
 Ab 1.0.1: Weil Plugin-Crons in Set 37 bisher nicht starten (auch Mitgliederpreis und Lieferzeit nicht), wird der Punktspiel-Lauf zusätzlich bei jedem neuen Auftrag und bei jedem Aufruf eines Punktekontos angestoßen (höchstens alle 5 Minuten). `quelle` im Lauf zeigt, wer ihn zuletzt gestartet hat (cron, auftrag, konto, rest).
+
+### Takt (ab 1.1.0) – Ersatz für die Crons
+
+Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei jedem Aufruf höchstens einen fälligen Job: Punktspiel-Lauf, Lieferzeit (alle 15 Min., täglich ab 3 Uhr Volllauf), Mitgliederpreis (alle 15 Min.). Jobs mit Modus „Aus“ tun nichts. Sperre 3 Minuten, solange ein Job läuft. `?nur=stand` zeigt nur, wann welcher Job zuletzt lief. Die Adresse muss regelmäßig aufgerufen werden (z. B. alle 5 Minuten durch einen Cronjob auf dem Strato-Server oder einen Taktgeber im Shop).
