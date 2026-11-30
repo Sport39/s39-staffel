@@ -117,4 +117,48 @@ class PunktspielController extends Controller
             return $response->json(['error' => $e->getMessage()], 500);
         }
     }
+
+    /** POST /rest/s39staffel/punktspiel/einloesen {euro, warenkorb: 1|0}  Punkte einloesen (Code erzeugen) */
+    public function einloesen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->einloesen((int)$c->id, (int)$request->get('euro', 0), (string)$request->get('warenkorb', '1') !== '0');
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das Einlösen hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/einloesen/zurueck {code}  nicht genutzten Code zuruecknehmen */
+    public function zurueck(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->zuruecknehmen((int)$c->id, strtoupper(trim((string)$request->get('code', ''))), true);
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** GET /rest/s39staffel/punktspiel/kampagne  Diagnose Einloesen, nur Testkontakte im Testmodus */
+    public function kampagne(Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact) || $service->mode() !== 'test' || !$service->allowed((int)$c->id)) {
+                return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
+            }
+            return $response->json($punkte->kampagnenInfo());
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
 }

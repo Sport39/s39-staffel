@@ -45,3 +45,10 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Willkommenspunkte einmalig bei der Anmeldung; Verfall nach „Verfall nach Monaten ohne Einkauf“.
 - Nur Aufträge mit erlaubter Herkunft (referrerId) zählen; Marktplätze bleiben draußen.
 - Im Modus „Test“ gilt alles nur für die Test-Kontakte.
+
+## Punktspiel: Punkte einlösen (ab Version 0.9.0)
+- Einlösen ab 500 Punkten in Schritten von 5 €, höchstens die Hälfte des Warenwerts.
+- Vorlage ist die Gutschein-Kampagne aus *pkEinloesenVorlage* (Standard 29 „Punktspiel 5 €“: Aktionsgutschein, Festbetrag 5 €, mehrere Codes, einmalige Einlösung, nur Einzelbestellungen, Mindestbestellwert 10 €, alle Kategorien außer 54 Gutschein, Mandanten Standard und Sport39.de, Klassen Onlinekunde und Punktspiel-Mitglied). Für 10 €, 15 € … legt das Plugin beim ersten Bedarf eine Kopie mit gleichen Filtern und Mindestbestellwert = 2 × Wert an („Punktspiel 10 €“ usw.). Die Zuordnung steht in `punktspiel/kampagnen.json`. **Vorlage nicht löschen.** Änderungen an den Filtern der Vorlage gelten nur für neu angelegte Stufen.
+- `POST /rest/s39staffel/punktspiel/einloesen {euro, warenkorb}`: erzeugt einen Einmal-Code (PS…), zieht die Punkte sofort ab und legt den Code in den Warenkorb (warenkorb=0: Code für die Kasse).
+- Nicht genutzte Codes werden nach *pkEinloesenMinuten* (Standard 120) gesperrt, die Punkte gehen zurück (beim Kontoaufruf und im Lauf). `POST …/einloesen/zurueck {code}` nimmt einen Code sofort zurück.
+- Diagnose (Testkontakt im Testmodus): `GET /rest/s39staffel/punktspiel/kampagne`.

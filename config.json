@@ -330,6 +330,22 @@
             "defaultValue": "1,103"
           }
         },
+        "pkEinloesenVorlage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Gutschein-Kampagne als Vorlage zum Einloesen (5 EUR, Mindestbestellwert 10 EUR). Weitere Stufen legt das Plugin als Kopie an. Leer = Einloesen aus",
+          "options": {
+            "defaultValue": "29"
+          }
+        },
+        "pkEinloesenMinuten": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Gueltigkeit eines Einloese-Codes in Minuten (danach gesperrt, Punkte zurueck)",
+          "options": {
+            "defaultValue": "120"
+          }
+        },
         "log": {
           "type": "selectBox",
           "required": false,
