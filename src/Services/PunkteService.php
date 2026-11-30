@@ -510,6 +510,7 @@ class PunkteService
             return ['teilnehmer' => false];
         }
         $this->willkommen($contactId);
+        $this->nachholen($contactId);
         $this->freischalten($contactId);
         $this->verfall($contactId, $this->buchungen($contactId));
         $this->codesPruefen($contactId, 0);
@@ -1011,6 +1012,45 @@ class PunkteService
         } catch (\Throwable $e) {
         }
         return $out;
+    }
+
+    /**
+     * Sicherheitsnetz: Auftraege/Gutschriften der letzten 14 Tage, die das Ereignis verpasst hat
+     * (z. B. waehrend einer Bereitstellung), nachtraeglich buchen. Doppelbuchungen verhindert die Referenz.
+     */
+    public function nachholen(int $contactId): int
+    {
+        $ids = [];
+        $grenze = time() - 14 * 86400;
+        $this->auth->processUnguarded(function () use ($contactId, $grenze, &$ids) {
+            try {
+                $this->orders->setFilters(['contactId' => $contactId]);
+                $res = $this->orders->searchOrders(1, 30, []);
+                $data = $this->arr($res->getResult());
+                foreach (($data['entries'] ?? $data) as $o) {
+                    $o = $this->arr($o);
+                    $typ = (int)($o['typeId'] ?? 0);
+                    if (!isset($o['id']) || !in_array($typ, [1, 4], true) || strtotime((string)($o['createdAt'] ?? '')) < $grenze) {
+                        continue;
+                    }
+                    $ids[(int)$o['id']] = $typ;
+                }
+            } catch (\Throwable $e) {
+                $this->err('nachholen', $e);
+            }
+        });
+        $n = 0;
+        $tn = $this->punktspiel->anmeldung($contactId);
+        foreach ($ids as $id => $typ) {
+            if ($this->findRef($contactId, ($typ === 4 ? 'erstattung:' : 'kauf:') . $id) !== null) {
+                continue;
+            }
+            $r = $this->onOrderCreated($id);
+            if (!empty($r['ok'])) {
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /* ---------------- Diagnose ---------------- */
