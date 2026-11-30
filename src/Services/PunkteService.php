@@ -342,9 +342,10 @@ class PunkteService
             return ['skip' => 'Gutschrift ohne Auftrag'];
         }
         $cid = $po ? $this->contactOf($po) : $this->contactOf($o);
+        $zurueck = $this->einloesenErstatten($cid, $parent, $po, $o);
         $kauf = $this->findRef($cid, 'kauf:' . $parent);
         if ($kauf === null || $kauf->status === 'storniert') {
-            return ['skip' => 'kein Kauf gebucht'];
+            return ['skip' => 'kein Kauf gebucht', 'einloesenZurueck' => $zurueck];
         }
         $ref = 'erstattung:' . (int)$o['id'];
         if ($this->findRef($cid, $ref) !== null) {
@@ -354,7 +355,7 @@ class PunkteService
         $abzug = (int)floor($wert) * $this->rate();
         $bisher = 0;
         foreach ($this->buchungen($cid) as $b) {
-            if ($b->art === 'erstattung' && $b->orderId === $parent && $b->status !== 'storniert') {
+            if ($b->art === 'erstattung' && $b->orderId === $parent && $b->status !== 'storniert' && $b->punkte < 0) {
                 $bisher += -$b->punkte;
             }
         }
@@ -373,7 +374,44 @@ class PunkteService
             $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'frei', 'orderId' => $parent,
                 'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung zu Einkauf ' . $parent]);
         }
-        return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug];
+        return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug, 'einloesenZurueck' => $zurueck];
+    }
+
+    /**
+     * Rueckgabe einer Bestellung, in der Punkte eingeloest wurden: eingeloeste Punkte anteilig zurueck
+     * (Anteil = erstatteter Warenwert / Warenwert des Auftrags, hoechstens die eingeloesten Punkte).
+     */
+    private function einloesenErstatten(int $cid, int $parent, array $po, array $gutschrift): int
+    {
+        $eingeloest = 0;
+        foreach ($this->buchungen($cid) as $b) {
+            if ($b->art === 'einloesen' && $b->status === 'frei' && $b->orderId === $parent) {
+                $eingeloest += -$b->punkte;
+            }
+        }
+        if ($eingeloest <= 0) {
+            return 0;
+        }
+        $ref = 'einloesen-zurueck:' . (int)$gutschrift['id'];
+        if ($this->findRef($cid, $ref) !== null) {
+            return 0;
+        }
+        $bisher = 0;
+        foreach ($this->buchungen($cid) as $b) {
+            if ($b->art === 'erstattung' && $b->orderId === $parent && $b->punkte > 0 && $b->status === 'frei') {
+                $bisher += $b->punkte;
+            }
+        }
+        $gesamt = $this->warenwert($po);
+        $erstattet = $this->warenwert($gutschrift);
+        $anteil = $gesamt > 0 ? min(1.0, $erstattet / $gesamt) : 1.0;
+        $p = min($eingeloest - $bisher, (int)round($eingeloest * $anteil));
+        if ($p <= 0) {
+            return 0;
+        }
+        $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => $p, 'status' => 'frei', 'orderId' => $parent,
+            'ref' => $ref, 'betrag' => $erstattet, 'text' => 'Eingelöste Punkte zurück (Rückgabe zu Bestellung ' . $parent . ')']);
+        return $p;
     }
 
     /* ---------------- Freischalten / Verfall ---------------- */
