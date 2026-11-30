@@ -341,7 +341,7 @@
         "pkEinloesenStufen": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: feste Kampagnen je Stufe, z. B. 10:31,15:32 (leer = Plugin legt Kopien der Vorlage an)",
+          "label": "Punktspiel: Kampagnen je Stufe (Euro:Kampagnen-ID, kommagetrennt). Leer = Standard 10:30 bis 50:38",
           "options": {
             "defaultValue": ""
           }

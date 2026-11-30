@@ -80,6 +80,7 @@ class PunkteService
 
     const SCHRITT = 5;      // Euro je Stufe
     const AB_PUNKTE = 500;  // einloesbar ab
+    const STUFEN = '10:30,15:31,20:32,25:33,30:34,35:35,40:36,45:37,50:38'; // Kampagnen je Stufe (angelegt 30.11.2026)
 
     /** Erlaubte Herkunft (referrerId), kommagetrennt; Vergleich ueber den ganzzahligen Teil und exakt. */
     private function referrerOk($referrerId): bool
@@ -527,7 +528,7 @@ class PunkteService
             'verlauf' => $verlauf,
             'codes' => $codes,
             'einloesenAktiv' => $this->vorlage() > 0,
-            'einloesbarEuro' => $frei >= self::AB_PUNKTE ? (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT) : 0,
+            'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
 
@@ -580,13 +581,23 @@ class PunkteService
     private function stufenEinstellung(): array
     {
         $map = [];
-        foreach (explode(',', (string)$this->cfg('pkEinloesenStufen', '')) as $p) {
+        foreach (explode(',', (string)$this->cfg('pkEinloesenStufen', self::STUFEN)) as $p) {
             $p = explode(':', trim($p));
             if (count($p) === 2 && (int)$p[0] > 0 && (int)$p[1] > 0) {
                 $map[(int)$p[0]] = (int)$p[1];
             }
         }
         return $map;
+    }
+
+    /** Hoechste eingerichtete Stufe (Euro). */
+    private function hoechsteStufe(): int
+    {
+        $max = self::SCHRITT;
+        foreach (array_keys($this->stufenEinstellung()) as $e) {
+            $max = max($max, (int)$e);
+        }
+        return $max;
     }
 
     /** Kampagne fuer eine Stufe (Euro). Die 5-EUR-Vorlage ist fest, andere Stufen werden einmalig als Kopie angelegt. */
