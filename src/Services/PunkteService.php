@@ -422,6 +422,20 @@ class PunkteService
     {
         $n = 0;
         $grenze = time() - 60 * 86400;
+        // Vorgemerkte Kaufpunkte einer stornierten Bestellung sofort ausbuchen
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'kauf' || $b->status !== 'vorgemerkt' || $b->orderId <= 0) {
+                continue;
+            }
+            $o = $this->loadOrder((int)$b->orderId);
+            $status = (float)($o['statusId'] ?? 0);
+            if ($o && $status >= 8 && $status < 9) {
+                $b->status = 'storniert';
+                $b->text = trim($b->text . ' – storniert');
+                $this->update($b);
+                $n++;
+            }
+        }
         foreach ($this->buchungen($contactId) as $b) {
             if ($b->art !== 'einloesen' || $b->status !== 'frei' || $b->orderId <= 0 || strtotime($b->createdAt) < $grenze) {
                 continue;

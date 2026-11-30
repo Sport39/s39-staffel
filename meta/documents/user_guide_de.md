@@ -56,3 +56,4 @@ Diagnose (nur lesen): `/rest/s39staffel/mitgliederpreis?variationId=…`
 - Ab 0.9.4: Stufen 10–50 € sind als eigene Kampagnen 30–38 angelegt (Kopien von 29 mit gleichen Filtern, Mindestbestellwert = 2 × Wert) und im Plugin hinterlegt. Mehr als 50 € je Einkauf gibt es nicht.
 - Ab 0.9.5: Rückgabe einer Bestellung mit eingelösten Punkten bucht die eingelösten Punkte anteilig zurück (erstatteter Warenwert / Warenwert des Auftrags).
 - Ab 0.9.6: Wird eine Bestellung mit eingelösten Punkten storniert (Status 8.x), gehen die eingelösten Punkte beim nächsten Kontoaufruf zurück.
+- Ab 0.9.7: Vorgemerkte Kaufpunkte einer stornierten Bestellung werden beim nächsten Kontoaufruf sofort als „storniert“ ausgebucht (nicht erst nach 30 Tagen).
