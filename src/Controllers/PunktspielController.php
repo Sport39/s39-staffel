@@ -214,6 +214,20 @@ class PunktspielController extends Controller
         }
     }
 
+    /** POST /rest/s39staffel/punktspiel/testaufraeumen {seit}  nur Testkontakte im Testmodus */
+    public function testaufraeumen(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact) || $service->mode() !== 'test' || !$service->allowed((int)$c->id)) {
+                return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
+            }
+            return $response->json($punkte->testAufraeumen((int)$c->id, (string)$request->get('seit', '')));
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
     /** GET /rest/s39staffel/punktspiel/rangliste  Vereins-Rangliste der Saison (oeffentlich) */
     public function rangliste(Response $response, PunkteService $punkte)
     {

@@ -1826,6 +1826,31 @@ class PunkteService
         return ['ok' => true, 'stand' => $this->freieSumme($contactId)];
     }
 
+    /** Nur Testkontakte: eigene Testbuchungen seit einem Datum entfernen (Korrektur, Uebertragen, Einloesen der Mannschaftskasse). */
+    public function testAufraeumen(int $contactId, string $seit): array
+    {
+        if (strlen($seit) < 10) {
+            return ['fehler' => 'seit fehlt (JJJJ-MM-TT)'];
+        }
+        $arten = ['korrektur', 'ueberlassen'];
+        $weg = [];
+        $liste = array_merge($this->buchungen($contactId, 'kunde'), $this->buchungen($contactId, 'verein'));
+        foreach ($liste as $b) {
+            $treffer = in_array($b->art, $arten, true) || ($b->konto === 'verein' && $b->art === 'einloesen');
+            if (!$treffer || substr((string)$b->createdAt, 0, 10) < substr($seit, 0, 10)) {
+                continue;
+            }
+            try {
+                $this->db->delete($b);
+                $weg[] = $b->konto . ':' . $b->art . ':' . $b->punkte;
+            } catch (\Throwable $e) {
+                $this->err('db.testAufraeumen', $e);
+            }
+        }
+        $this->schreiben('punktspiel/rangliste.json', []);
+        return ['ok' => true, 'entfernt' => $weg, 'stand' => $this->freieSumme($contactId)];
+    }
+
     /** Nur Testkontakte: Auftrag nachtraeglich buchen (z. B. zum Testen). */
     public function nachbuchen(int $contactId, int $orderId): array
     {
