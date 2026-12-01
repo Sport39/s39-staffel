@@ -1976,7 +1976,26 @@ class PunkteService
     /** Euro-Betrag fuer Punkte (100 Punkte = 1 EUR), deutsch formatiert. */
     private function eur(int $punkte): string
     {
-        return number_format($punkte / 100, 2, ',', '.');
+        return $this->zahl($punkte / 100, 2);
+    }
+
+    /** Zahl deutsch formatiert (Tausenderpunkt, Komma); eigene Funktion, da die PHP-Formatfunktion im Plugin-Build nicht erlaubt ist. */
+    private function zahl(float $v, int $dez): string
+    {
+        $neg = $v < 0;
+        $s = sprintf('%.' . $dez . 'f', abs($v));
+        $teile = explode('.', $s);
+        $ganz = $teile[0];
+        $out = '';
+        while (strlen($ganz) > 3) {
+            $out = '.' . substr($ganz, -3) . $out;
+            $ganz = substr($ganz, 0, -3);
+        }
+        $out = $ganz . $out;
+        if ($dez > 0) {
+            $out .= ',' . ($teile[1] ?? '');
+        }
+        return ($neg ? '-' : '') . $out;
     }
 
     /** Herkunft eines Auftrags: online (Shop, referrerId 1) oder laden (Kasse); zwischengespeichert. */
@@ -2137,8 +2156,8 @@ class PunkteService
         $add = function ($bereich, $posten, $punkte, $hinweis = '') use (&$z) {
             $z[] = [$bereich, $posten, (int)$punkte, $hinweis];
         };
-        $add('Vergeben im Monat', 'Einkäufe online (sport39.de)', $b['kaufOnline'], 'Warenwert ' . number_format($b['umsatzOnline'], 2, ',', '.') . ' EUR');
-        $add('Vergeben im Monat', 'Einkäufe im Laden (Kasse)', $b['kaufLaden'], 'Warenwert ' . number_format($b['umsatzLaden'], 2, ',', '.') . ' EUR');
+        $add('Vergeben im Monat', 'Einkäufe online (sport39.de)', $b['kaufOnline'], 'Warenwert ' . $this->zahl((float)$b['umsatzOnline'], 2) . ' EUR');
+        $add('Vergeben im Monat', 'Einkäufe im Laden (Kasse)', $b['kaufLaden'], 'Warenwert ' . $this->zahl((float)$b['umsatzLaden'], 2) . ' EUR');
         if ($b['kaufUnbekannt'] !== 0) {
             $add('Vergeben im Monat', 'Einkäufe, Herkunft unbekannt', $b['kaufUnbekannt']);
         }
@@ -2201,7 +2220,7 @@ class PunkteService
         foreach ($this->auswertungZeilen($a) as $r) {
             $fett = strpos($r[1], 'SUMME') === 0 || strpos($r[1], 'OFFENE') === 0;
             $h .= '<tr' . ($fett ? ' style="font-weight:bold;background:#f4f4f4"' : '') . '><td>' . ($r[0] !== $last ? htmlspecialchars($r[0]) : '') . '</td><td>' . htmlspecialchars($r[1])
-                . '</td><td align="right">' . number_format($r[2], 0, ',', '.') . '</td><td align="right">' . ($r[0] === 'Info' ? '' : $this->eur($r[2]))
+                . '</td><td align="right">' . $this->zahl((float)$r[2], 0) . '</td><td align="right">' . ($r[0] === 'Info' ? '' : $this->eur($r[2]))
                 . '</td><td style="color:#555">' . htmlspecialchars($r[3]) . '</td></tr>';
             $last = $r[0];
         }
