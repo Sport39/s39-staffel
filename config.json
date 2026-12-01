@@ -290,6 +290,38 @@
             "defaultValue": "146"
           }
         },
+        "pkRanglisteAb": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Vereins-Rangliste zaehlt ab (JJJJ-MM-TT, Start des Punktspiels)",
+          "options": {
+            "defaultValue": "2027-01-01"
+          }
+        },
+        "pkPreisSaison": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Hauptpreis fuer den Saisonsieger der Rangliste",
+          "options": {
+            "defaultValue": "Trikotsatz"
+          }
+        },
+        "pkPreisMonat": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis (Standard)",
+          "options": {
+            "defaultValue": "Ballpaket"
+          }
+        },
+        "pkPreiseMonate": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreise einzeln (JJJJ-MM;Preis|JJJJ-MM;Preis)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "pkProEuro": {
           "type": "text",
           "required": false,

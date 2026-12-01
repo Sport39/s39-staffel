@@ -232,8 +232,8 @@ class PunktspielController extends Controller
     public function rangliste(Response $response, PunkteService $punkte)
     {
         try {
-            $l = $punkte->rangliste();
-            return $response->json(['liste' => $l, 'anzahl' => count($l)]);
+            $r = $punkte->ranglisten();
+            return $response->json(array_merge($r, ['liste' => $r['saison'], 'anzahl' => count($r['saison'])]));
         } catch (\Throwable $e) {
             return $response->json(['liste' => [], 'error' => $e->getMessage()]);
         }

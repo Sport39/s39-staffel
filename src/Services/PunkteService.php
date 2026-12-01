@@ -1031,41 +1031,117 @@ class PunkteService
     /** Vereins-Rangliste der Saison (alle Partnervereine mit Punkten, ohne pkVereinAus), 10 Minuten zwischengespeichert. */
     public function rangliste(bool $frisch = false): array
     {
+        $r = $this->ranglisten($frisch);
+        return $r['saison'];
+    }
+
+    /**
+     * Saison- und Monatsrangliste samt Preisen und Vormonatssieger.
+     * Gezaehlt werden positive, freigeschaltete Vereinsbuchungen ab pkRanglisteAb (Start des Punktspiels).
+     */
+    public function ranglisten(bool $frisch = false): array
+    {
         $key = 'punktspiel/rangliste.json';
         $c = $this->lesen($key);
-        if (!$frisch && !empty($c['zeit']) && time() - (int)$c['zeit'] < 600 && isset($c['liste'])) {
-            return $c['liste'];
+        if (!$frisch && !empty($c['zeit']) && time() - (int)$c['zeit'] < 600 && isset($c['r']['saison'])) {
+            return $c['r'];
         }
+        $jetzt = time();
+        $sa = $this->saison($jetzt);
+        $ab = strtotime((string)$this->cfg('pkRanglisteAb', '2027-01-01'));
+        $saisonVon = mktime(0, 0, 0, 7, 1, $sa);
+        if ($ab && $ab > $saisonVon) {
+            $saisonVon = $ab;
+        }
+        $monatVon = mktime(0, 0, 0, (int)date('n', $jetzt), 1, (int)date('Y', $jetzt));
+        $vorVon = mktime(0, 0, 0, (int)date('n', $jetzt) - 1, 1, (int)date('Y', $jetzt));
         $alle = $this->vereinsbuchungen(0);
-        $ids = [];
-        foreach ($alle as $b) {
-            $ids[(int)$b->vereinId] = true;
-        }
-        $aus = $this->zahlen('pkVereinAus');
         $namen = [];
         foreach ($this->punktspiel->vereine() as $v) {
             $namen[(int)$v['id']] = $v;
         }
+        $aus = $this->zahlen('pkVereinAus');
+        $saison = $this->liste($alle, $namen, $aus, $saisonVon, mktime(0, 0, 0, 7, 1, $sa + 1), true);
+        $monat = $this->liste($alle, $namen, $aus, max($monatVon, $ab ?: 0), mktime(0, 0, 0, (int)date('n', $jetzt) + 1, 1, (int)date('Y', $jetzt)), false);
+        $vor = [];
+        if (!$ab || $vorVon >= mktime(0, 0, 0, (int)date('n', $ab), 1, (int)date('Y', $ab))) {
+            $vl = $this->liste($alle, $namen, $aus, max($vorVon, $ab ?: 0), $monatVon, false);
+            if (!empty($vl)) {
+                $vor = ['monat' => $this->monatName($vorVon), 'sieger' => $vl[0], 'preis' => $this->monatsPreis($vorVon)];
+            }
+        }
+        $r = [
+            'saison' => $saison,
+            'monat' => $monat,
+            'saisonName' => $sa . '/' . substr((string)($sa + 1), 2),
+            'saisonVon' => date('d.m.Y', $saisonVon),
+            'saisonBis' => '30.06.' . ($sa + 1),
+            'monatName' => $this->monatName($jetzt),
+            'preisSaison' => (string)$this->cfg('pkPreisSaison', 'Trikotsatz'),
+            'preisMonat' => $this->monatsPreis($jetzt),
+            'vormonat' => $vor,
+            'gestartet' => !$ab || $jetzt >= $ab,
+            'start' => $ab ? date('d.m.Y', $ab) : '',
+        ];
+        $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
+        return $r;
+    }
+
+    /** Rangliste fuer einen Zeitraum [von, bis). */
+    private function liste(array $alle, array $namen, array $aus, int $von, int $bis, bool $mitZiel): array
+    {
+        $summe = [];
+        $sammler = [];
+        foreach ($alle as $b) {
+            $vid = (int)$b->vereinId;
+            if ($b->status !== 'frei' || $b->punkte <= 0 || $vid <= 0) {
+                continue;
+            }
+            $t = strtotime((string)$b->createdAt);
+            if (!$t || $t < $von || $t >= $bis) {
+                continue;
+            }
+            $summe[$vid] = ($summe[$vid] ?? 0) + (int)$b->punkte;
+            $sammler[$vid][(int)$b->contactId] = true;
+        }
         $liste = [];
-        foreach (array_keys($ids) as $vid) {
-            if ($vid <= 0 || in_array($vid, $aus, true) || !isset($namen[$vid])) {
+        foreach ($summe as $vid => $p) {
+            if (in_array($vid, $aus, true) || !isset($namen[$vid])) {
                 continue;
             }
-            $st = $this->vereinStand($vid, $alle);
-            if ($st['saison'] <= 0) {
-                continue;
+            $e = ['id' => $vid, 'name' => (string)$namen[$vid]['name'], 'img' => (string)($namen[$vid]['img'] ?? ''),
+                'punkte' => $p, 'sammler' => count($sammler[$vid] ?? [])];
+            if ($mitZiel) {
+                $e['ziel'] = $this->ziel($vid);
             }
-            $liste[] = ['id' => $vid, 'name' => (string)$namen[$vid]['name'], 'img' => (string)($namen[$vid]['img'] ?? ''),
-                'punkte' => $st['saison'], 'sammler' => $st['sammler'], 'ziel' => $this->ziel($vid)];
+            $liste[] = $e;
         }
         usort($liste, function ($a, $b) {
             return $b['punkte'] <=> $a['punkte'];
         });
-        foreach ($liste as $i => $r) {
+        foreach ($liste as $i => $e) {
             $liste[$i]['platz'] = $i + 1;
         }
-        $this->schreiben($key, ['zeit' => time(), 'liste' => $liste]);
         return $liste;
+    }
+
+    private function monatName(int $t): string
+    {
+        $m = ['', 'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni', 'Juli', 'August', 'September', 'Oktober', 'November', 'Dezember'];
+        return $m[(int)date('n', $t)] . ' ' . date('Y', $t);
+    }
+
+    /** Monatspreis: pkPreiseMonate "JJJJ-MM;Preis|…", sonst pkPreisMonat. */
+    private function monatsPreis(int $t): string
+    {
+        $ym = date('Y-m', $t);
+        foreach (explode('|', (string)$this->cfg('pkPreiseMonate', '')) as $z) {
+            $p = explode(';', $z, 2);
+            if (count($p) === 2 && trim($p[0]) === $ym && trim($p[1]) !== '') {
+                return trim($p[1]);
+            }
+        }
+        return (string)$this->cfg('pkPreisMonat', 'Ballpaket');
     }
 
     /** Punkte an die Mannschaftskasse uebertragen. $menge <= 0: alle freien Punkte. */
