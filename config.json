@@ -338,6 +338,62 @@
             "defaultValue": ""
           }
         },
+        "pkVereinZiele": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Sammelziele der Vereine (VereinsID;Titel;Punkte, mehrere mit | trennen, z. B. 512;Trikotsatz D-Jugend;40000)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkVereinAus": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Vereine NICHT in der Rangliste zeigen (VereinsIDs, Komma-getrennt)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkVereinKontakte": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Ansprechpartner, die die Mannschaftskasse einlösen dürfen (VereinsID:KontaktID, Komma-getrennt)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkVereinVorlage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Gutschein-Kampagne als Vorlage für Codes aus der Mannschaftskasse (ID, leer = Einlösen aus)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkVereinMin": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Mannschaftskasse einlösbar ab Punkten",
+          "options": {
+            "defaultValue": "2500"
+          }
+        },
+        "pkVereinCodeTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Gültigkeit eines Codes aus der Mannschaftskasse in Tagen",
+          "options": {
+            "defaultValue": "180"
+          }
+        },
+        "pkVereinLink": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Punkte für die Anmeldung über den Einladungslink des Vereins (nach dem ersten Einkauf)",
+          "options": {
+            "defaultValue": "100"
+          }
+        },
         "pkStempelMin": {
           "type": "text",
           "required": false,

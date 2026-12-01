@@ -110,3 +110,12 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 
 ### Lieferzeit-Prüfbericht (ab 1.4.2)
 - `GET /rest/s39staffel/takt?nur=lieferzeit` zeigt, was die Lieferzeit-Automatik umstellt bzw. im Modus „Nur prüfen“ umstellen würde: Zahlen des letzten Volllaufs (täglich ab 3:00), Zahlen seit dem Volllauf und die letzten 40 Beispiele (Variante, Artikel, Nummer, von/auf). Hintergrund: Plugin-Infos landen nicht im Plenty-Log, solange dort keine Protokollierung für das Plugin eingeschaltet ist.
+
+### Vereinsbausteine (ab 1.5.0)
+- **Punkte an die Mannschaftskasse:** `POST /rest/s39staffel/punktspiel/ueberlassen {punkte}` (0 = alle). Unwiderruflich, Buchung `ueberlassen` (Kunde minus, Verein plus).
+- **Automatisch alles an den Verein:** `POST /rest/s39staffel/punktspiel/auto {an:1|0}`. Nach jeder Freischaltung werden alle freien Punkte übertragen.
+- **Sammelziel:** Einstellung `pkVereinZiele` („VereinsID;Titel;Punkte“, mehrere mit |). Später kann auch der Verein selbst pflegen.
+- **Rangliste:** `GET /rest/s39staffel/punktspiel/rangliste` (öffentlich, 10 Min. zwischengespeichert). Alle Partnervereine mit Punkten in der laufenden Saison (1.7.–30.6.), sortiert nach gesammelten Punkten. Ausblenden über `pkVereinAus`.
+- **Einladungslink:** `https://www.sport39.de/punktspiel/?v=VereinsID`. Verein ist bei der Anmeldung vorausgewählt; `pkVereinLink` (100) Punkte beim ersten freigeschalteten Einkauf, nur wenn kein Freunde-werben-Werber dahinter steht.
+- **Einlösen durch den Verein:** Ansprechpartner in `pkVereinKontakte` („VereinsID:KontaktID“). Im Konto sieht er die Kasse und erstellt ab `pkVereinMin` (2.500) Punkten in 5-€-Schritten einen Code (gültig `pkVereinCodeTage`, 180 Tage) für die nächste Vereinsbestellung. Voraussetzung: Vorlage-Kampagne `pkVereinVorlage`. Je Betrag wird eine Kopie angelegt.
+- Konto liefert `verein` {punkte, saison, sammler, deinBeitrag, ziel, platz, auto, link} und `kasse` (nur Ansprechpartner).

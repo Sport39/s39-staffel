@@ -362,7 +362,7 @@ class PunktspielService
         return $cid > 0 && $this->werbeCode($cid) === trim($code) ? $cid : 0;
     }
 
-    public function anmelden(int $contactId, int $classId, $verein, string $freitext, string $werbeCode = ''): array
+    public function anmelden(int $contactId, int $classId, $verein, string $freitext, string $werbeCode = '', string $vereinLink = ''): array
     {
         if (!$this->allowed($contactId)) {
             return ['ok' => false, 'error' => 'Punktspiel ist noch nicht freigeschaltet.'];
@@ -387,6 +387,9 @@ class PunktspielService
             if ($w > 0 && $w !== $contactId && !empty($this->anmeldung($w))) {
                 $s['werber'] = $w; // nur bei der ersten Anmeldung
             }
+        }
+        if (empty($s['seit']) && empty($s['werber']) && $vereinId > 0 && (int)$vereinLink === $vereinId) {
+            $s['vereinLink'] = $vereinId; // ueber den Einladungslink des eigenen Vereins
         }
         $s['seit'] = $s['seit'] ?? $now;
         $s['geaendert'] = $now;
@@ -538,6 +541,19 @@ class PunktspielService
             }
         }
         return false;
+    }
+
+    /** Automatisch alle Punkte an die Mannschaftskasse (an/aus). */
+    public function setzeAuto(int $contactId, bool $an): bool
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return false;
+        }
+        $s['auto'] = $an;
+        $s['autoGeaendert'] = date('c');
+        $this->save($this->key($contactId), $s);
+        return true;
     }
 
     /** Gespeicherte Anmeldung eines Kontakts (leer = nicht angemeldet). */
