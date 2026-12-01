@@ -228,6 +228,52 @@ class PunktspielController extends Controller
         }
     }
 
+    private function auswertungErlaubt(ContactRepositoryContract $contacts, PunktspielService $service): bool
+    {
+        $c = $contacts->getContact();
+        return ($c instanceof Contact) && $service->mode() === 'test' && $service->allowed((int)$c->id);
+    }
+
+    /**
+     * GET /rest/s39staffel/punktspiel/auswertung?monat=JJJJ-MM[&format=csv]  Monatsauswertung ansehen
+     * Nur Testkontakte im Testmodus (die Mail an die Buchhaltung geht automatisch ueber den Takt).
+     */
+    public function auswertung(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            if (!$this->auswertungErlaubt($contacts, $service)) {
+                return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
+            }
+            $a = $punkte->auswertung((string)$request->get('monat', ''));
+            if ((string)$request->get('format', '') === 'csv') {
+                return $response->make($punkte->auswertungCsv($a), 200, [
+                    'Content-Type' => 'text/csv; charset=utf-8',
+                    'Content-Disposition' => 'attachment; filename="Punktspiel_Auswertung_' . $a['monat'] . '.csv"',
+                ]);
+            }
+            return $response->json($a);
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage(), 'line' => $e->getLine()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/auswertung/senden {monat, an}  Testmail (nur Testkontakte im Testmodus) */
+    public function auswertungSenden(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            if (!$this->auswertungErlaubt($contacts, $service)) {
+                return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
+            }
+            $monat = (string)$request->get('monat', '');
+            if (!preg_match('/^\d{4}-\d{2}$/', $monat)) {
+                return $response->json(['error' => 'monat JJJJ-MM fehlt'], 400);
+            }
+            return $response->json($punkte->auswertungSenden($monat, trim((string)$request->get('an', ''))));
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage(), 'line' => $e->getLine()], 500);
+        }
+    }
+
     /** GET /rest/s39staffel/punktspiel/rangliste  Vereins-Rangliste der Saison (oeffentlich) */
     public function rangliste(Response $response, PunkteService $punkte)
     {

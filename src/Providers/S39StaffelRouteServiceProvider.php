@@ -29,6 +29,8 @@ class S39StaffelRouteServiceProvider extends RouteServiceProvider
             $api->get('s39staffel/punktspiel/lauf', 'PunktspielController@lauf');
             $api->get('s39staffel/punktspiel/aktion', 'PunktspielController@aktion');
             $api->get('s39staffel/punktspiel/rangliste', 'PunktspielController@rangliste');
+            $api->get('s39staffel/punktspiel/auswertung', 'PunktspielController@auswertung');
+            $api->post('s39staffel/punktspiel/auswertung/senden', 'PunktspielController@auswertungSenden');
             $api->post('s39staffel/punktspiel/ueberlassen', 'PunktspielController@ueberlassen');
             $api->post('s39staffel/punktspiel/auto', 'PunktspielController@auto');
             $api->post('s39staffel/punktspiel/verein/einloesen', 'PunktspielController@vereinEinloesen');
