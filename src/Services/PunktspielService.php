@@ -594,6 +594,45 @@ class PunktspielService
         return $out;
     }
 
+    /** Eine Kontakt-Eigenschaft setzen (alte Relation entfernen, neue anlegen). */
+    public function eigenschaftSetzen(int $contactId, int $pid, string $val): bool
+    {
+        if ($contactId <= 0 || $pid <= 0) {
+            return false;
+        }
+        $key = $this->key($contactId);
+        $s = $this->load($key);
+        $rel = $s['rel'] ?? [];
+        $err = [];
+        $ok = false;
+        $this->auth->processUnguarded(function () use ($contactId, $pid, $val, &$rel, &$err, &$ok) {
+            if (!empty($rel[$pid])) {
+                try {
+                    $this->relationsV1->deleteRelation((int)$rel[$pid]);
+                } catch (\Throwable $e) {
+                    try {
+                        $this->relations->delete((int)$rel[$pid]);
+                    } catch (\Throwable $e2) {
+                    }
+                }
+                unset($rel[$pid]);
+            }
+            if ($val === '') {
+                $ok = true;
+                return;
+            }
+            $id = $this->createRelation($pid, $contactId, $val, $err);
+            if ($id > 0) {
+                $rel[$pid] = $id;
+                $ok = true;
+            }
+        });
+        $s = $this->load($key);
+        $s['rel'] = $rel;
+        $this->save($key, $s);
+        return $ok;
+    }
+
     /** Legt die Eigenschaft am Kontakt an. Plenty akzeptiert je nach Version unterschiedliche Feldnamen. */
     private function createRelation(int $pid, int $contactId, string $val, array &$err): int
     {

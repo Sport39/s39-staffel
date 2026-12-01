@@ -282,6 +282,14 @@
             "defaultValue": "145"
           }
         },
+        "psPropMailinfo": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kontakt-Eigenschaft Mailinfo (Punkte der letzten Bestellung fuer die Bestellmail, leer = aus)",
+          "options": {
+            "defaultValue": "146"
+          }
+        },
         "pkProEuro": {
           "type": "text",
           "required": false,

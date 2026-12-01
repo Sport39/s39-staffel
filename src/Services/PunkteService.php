@@ -549,7 +549,41 @@ class PunkteService
         $this->book(['contactId' => $cid, 'vereinId' => (int)($tn['vereinId'] ?? 0), 'art' => 'kauf', 'punkte' => $p,
             'status' => 'vorgemerkt', 'orderId' => $orderId, 'ref' => $ref, 'betrag' => $wert, 'freiAb' => $frei,
             'createdAt' => date('c', strtotime($created)), 'text' => $text]);
-        return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert, 'aktion' => $zusatz];
+        $mail = $this->mailinfo($cid, $orderId, $p);
+        return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert, 'aktion' => $zusatz, 'mailinfo' => $mail];
+    }
+
+    /**
+     * Punkte der Bestellung fuer die Bestellmail in die Kontakt-Eigenschaft psPropMailinfo schreiben.
+     * Format: v1|Auftrag|Punkte|Stand|Stempel|StempelVorgemerkt|StempelZiel|StempelPunkte|Eingeloest
+     */
+    public function mailinfo(int $cid, int $orderId, int $punkte): string
+    {
+        $pid = (int)$this->cfg('psPropMailinfo', 146);
+        if ($pid <= 0) {
+            return '';
+        }
+        $st = ['stempel' => 0, 'offen' => 0, 'ziel' => $this->stempelAnzahl(), 'punkte' => $this->stempelPunkte()];
+        try {
+            $st = $this->stempel($cid);
+        } catch (\Throwable $e) {
+            $this->err('mailinfo.stempel', $e);
+        }
+        $eing = 0;
+        foreach ($this->buchungen($cid) as $b) {
+            if ($b->art === 'einloesen' && (int)$b->orderId === $orderId && $b->status === 'frei' && $b->punkte < 0) {
+                $eing -= $b->punkte;
+            }
+        }
+        $val = implode('|', ['v1', $orderId, $punkte, $this->freieSumme($cid), (int)$st['stempel'], (int)$st['offen'],
+            (int)$st['ziel'], (int)$st['punkte'], $eing]);
+        try {
+            $this->punktspiel->eigenschaftSetzen($cid, $pid, $val);
+        } catch (\Throwable $e) {
+            $this->err('mailinfo', $e);
+            return '';
+        }
+        return $val;
     }
 
     /** Gutschrift zu einem Auftrag: Punkte anteilig abziehen (hoechstens die Punkte des Auftrags). */
