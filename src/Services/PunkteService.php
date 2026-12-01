@@ -2147,61 +2147,64 @@ class PunkteService
             'kasse' => $kasse, 'verpflichtung' => $verpflichtung, 'moeglich' => max(0, $s['kundeVorgemerkt'])];
     }
 
+    private function zeile(array &$z, string $bereich, string $posten, $punkte, string $hinweis = ''): void
+    {
+        $z[] = [$bereich, $posten, (int)$punkte, $hinweis];
+    }
+
+    private function csvFeld($v): string
+    {
+        return '"' . str_replace('"', '""', (string)$v) . '"';
+    }
+
     /** Zeilen der Auswertung: [Bereich, Posten, Punkte, Euro, Hinweis] */
     private function auswertungZeilen(array $a): array
     {
         $b = $a['bewegung'];
         $s = $a['bestand'];
         $z = [];
-        $add = function ($bereich, $posten, $punkte, $hinweis = '') use (&$z) {
-            $z[] = [$bereich, $posten, (int)$punkte, $hinweis];
-        };
-        $add('Vergeben im Monat', 'Einkäufe online (sport39.de)', $b['kaufOnline'], 'Warenwert ' . $this->zahl((float)$b['umsatzOnline'], 2) . ' EUR');
-        $add('Vergeben im Monat', 'Einkäufe im Laden (Kasse)', $b['kaufLaden'], 'Warenwert ' . $this->zahl((float)$b['umsatzLaden'], 2) . ' EUR');
+        $this->zeile($z, 'Vergeben im Monat', 'Einkäufe online (sport39.de)', $b['kaufOnline'], 'Warenwert ' . $this->zahl((float)$b['umsatzOnline'], 2) . ' EUR');
+        $this->zeile($z, 'Vergeben im Monat', 'Einkäufe im Laden (Kasse)', $b['kaufLaden'], 'Warenwert ' . $this->zahl((float)$b['umsatzLaden'], 2) . ' EUR');
         if ($b['kaufUnbekannt'] !== 0) {
-            $add('Vergeben im Monat', 'Einkäufe, Herkunft unbekannt', $b['kaufUnbekannt']);
+            $this->zeile($z, 'Vergeben im Monat', 'Einkäufe, Herkunft unbekannt', $b['kaufUnbekannt']);
         }
-        $add('Vergeben im Monat', 'davon Aktionspunkte in Einkäufen', $b['aktionImKauf'], 'in den Einkaufszeilen enthalten');
-        $add('Vergeben im Monat', 'Willkommenspunkte (Anmeldung)', $b['willkommen']);
-        $add('Vergeben im Monat', 'Newsletter-Anmeldung', $b['newsletter']);
-        $add('Vergeben im Monat', 'Stempelkarte voll', $b['stempel']);
-        $add('Vergeben im Monat', 'Freunde werben', $b['werben']);
-        $add('Vergeben im Monat', 'Geburtstag', $b['geburtstag']);
-        $add('Vergeben im Monat', 'Vereins-Einladungslink', $b['vereinlink']);
+        $this->zeile($z, 'Vergeben im Monat', 'davon Aktionspunkte in Einkäufen', $b['aktionImKauf'], 'in den Einkaufszeilen enthalten');
+        $this->zeile($z, 'Vergeben im Monat', 'Willkommenspunkte (Anmeldung)', $b['willkommen']);
+        $this->zeile($z, 'Vergeben im Monat', 'Newsletter-Anmeldung', $b['newsletter']);
+        $this->zeile($z, 'Vergeben im Monat', 'Stempelkarte voll', $b['stempel']);
+        $this->zeile($z, 'Vergeben im Monat', 'Freunde werben', $b['werben']);
+        $this->zeile($z, 'Vergeben im Monat', 'Geburtstag', $b['geburtstag']);
+        $this->zeile($z, 'Vergeben im Monat', 'Vereins-Einladungslink', $b['vereinlink']);
         if ($b['aktionSonst'] !== 0) {
-            $add('Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
+            $this->zeile($z, 'Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
         }
-        $add('Vergeben im Monat', 'Vereinsanteil (Mannschaftskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
-        $add('Vergeben im Monat', 'SUMME vergeben', $a['ausgegeben']);
-        $add('Abzüge im Monat', 'Retouren / Gutschriften', $b['erstattung']);
-        $add('Abzüge im Monat', 'Verfall', $b['verfall']);
-        $add('Abzüge im Monat', 'Korrekturen', $b['korrektur']);
-        $add('Eingelöst im Monat', 'Gutscheincodes Kunden (genutzt)', $b['eingeloestKunde'], 'Nennwert ' . $b['eingeloestKundeEuro'] . ' EUR');
-        $add('Eingelöst im Monat', 'Mannschaftskassen (Vereinscodes)', $b['eingeloestVerein']);
-        $add('Umbuchung im Monat', 'Von Mitgliedern an Vereine übertragen', $b['vereinUeberlassen'], 'Kunde minus, Verein plus');
-        $add('Bestand am Monatsende', 'Kundenpunkte freigeschaltet (einlösbar)', $s['kundeFrei']);
-        $add('Bestand am Monatsende', 'Kundenpunkte vorgemerkt (noch nicht frei, Rückgaberecht)', $s['kundeVorgemerkt'], 'werden nach 30 Tagen frei, wenn nichts zurückkommt');
-        $add('Bestand am Monatsende', 'Offene Einlöse-Codes (erzeugt, noch nicht genutzt)', $s['kundeCodesOffen'], 'schon vom Punktestand abgezogen');
-        $add('Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest']);
-        $add('Bestand am Monatsende', 'OFFENE VERPFLICHTUNG (freigeschaltet + offene Codes + Kassen)', $a['verpflichtung'], 'Grundlage Rückstellung');
-        $add('Bestand am Monatsende', 'zusätzlich möglich (vorgemerkt)', $a['moeglich'], '');
-        $add('Info', 'Teilnehmende mit Buchungen', $s['teilnehmer'], 'Anzahl, keine Punkte');
-        $add('Info', 'Vereine mit Kasse', $s['vereine'], 'Anzahl, keine Punkte');
+        $this->zeile($z, 'Vergeben im Monat', 'Vereinsanteil (Mannschaftskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
+        $this->zeile($z, 'Vergeben im Monat', 'SUMME vergeben', $a['ausgegeben']);
+        $this->zeile($z, 'Abzüge im Monat', 'Retouren / Gutschriften', $b['erstattung']);
+        $this->zeile($z, 'Abzüge im Monat', 'Verfall', $b['verfall']);
+        $this->zeile($z, 'Abzüge im Monat', 'Korrekturen', $b['korrektur']);
+        $this->zeile($z, 'Eingelöst im Monat', 'Gutscheincodes Kunden (genutzt)', $b['eingeloestKunde'], 'Nennwert ' . $b['eingeloestKundeEuro'] . ' EUR');
+        $this->zeile($z, 'Eingelöst im Monat', 'Mannschaftskassen (Vereinscodes)', $b['eingeloestVerein']);
+        $this->zeile($z, 'Umbuchung im Monat', 'Von Mitgliedern an Vereine übertragen', $b['vereinUeberlassen'], 'Kunde minus, Verein plus');
+        $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte freigeschaltet (einlösbar)', $s['kundeFrei']);
+        $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte vorgemerkt (noch nicht frei, Rückgaberecht)', $s['kundeVorgemerkt'], 'werden nach 30 Tagen frei, wenn nichts zurückkommt');
+        $this->zeile($z, 'Bestand am Monatsende', 'Offene Einlöse-Codes (erzeugt, noch nicht genutzt)', $s['kundeCodesOffen'], 'schon vom Punktestand abgezogen');
+        $this->zeile($z, 'Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest']);
+        $this->zeile($z, 'Bestand am Monatsende', 'OFFENE VERPFLICHTUNG (freigeschaltet + offene Codes + Kassen)', $a['verpflichtung'], 'Grundlage Rückstellung');
+        $this->zeile($z, 'Bestand am Monatsende', 'zusätzlich möglich (vorgemerkt)', $a['moeglich'], '');
+        $this->zeile($z, 'Info', 'Teilnehmende mit Buchungen', $s['teilnehmer'], 'Anzahl, keine Punkte');
+        $this->zeile($z, 'Info', 'Vereine mit Kasse', $s['vereine'], 'Anzahl, keine Punkte');
         return $z;
     }
 
     /** CSV (Semikolon, UTF-8 mit BOM) fuer Excel. */
     public function auswertungCsv(array $a): string
     {
-        $esc = function ($v) {
-            $v = (string)$v;
-            return '"' . str_replace('"', '""', $v) . '"';
-        };
-        $out = "\xEF\xBB\xBF" . implode(';', [$esc('Punktspiel Sport39 – Monatsauswertung ' . $a['monat']), $esc('erstellt ' . $a['erstellt'] . ', 100 Punkte = 1 EUR')]) . "\r\n";
-        $out .= implode(';', array_map($esc, ['Bereich', 'Posten', 'Punkte', 'EUR', 'Hinweis'])) . "\r\n";
+        $out = "\xEF\xBB\xBF" . implode(';', [$this->csvFeld('Punktspiel Sport39 – Monatsauswertung ' . $a['monat']), $this->csvFeld('erstellt ' . $a['erstellt'] . ', 100 Punkte = 1 EUR')]) . "\r\n";
+        $out .= '"Bereich";"Posten";"Punkte";"EUR";"Hinweis"' . "\r\n";
         foreach ($this->auswertungZeilen($a) as $r) {
             $info = $r[0] === 'Info';
-            $out .= implode(';', [$esc($r[0]), $esc($r[1]), $r[2], $info ? '' : $this->eur($r[2]), $esc($r[3])]) . "\r\n";
+            $out .= implode(';', [$this->csvFeld($r[0]), $this->csvFeld($r[1]), $r[2], $info ? '' : $this->eur($r[2]), $this->csvFeld($r[3])]) . "\r\n";
         }
         return $out;
     }
