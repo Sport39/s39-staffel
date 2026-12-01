@@ -107,3 +107,6 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 - **Stempelkarte je Saison** 1.7.–30.6.: 5 Einkäufe ab 50 € = 250 Punkte. Volle Karten der Vorsaison werden noch nachgebucht. Konto liefert zusätzlich `saison` und `bis`.
 - **Geburtsdatum nur einmal änderbar:** Das erste bekannte Geburtsdatum wird beim Punktspiel gespeichert. Eine Änderung im Kundenkonto wird einmal übernommen, danach gilt das gespeicherte Datum (`geburtstag.gesperrt` = true). Auf Antrag: Kontakt-ID in `pkGeburtstagFreigabe` eintragen, Datum im Kontakt ändern, Kunde ruft Konto auf, ID wieder entfernen.
 - **Freunde werben:** Haben Werber und Geworbener eine gemeinsame Anschrift (PLZ + Straße + Hausnummer), gibt es keine Punkte; Eintrag im Log „Freunde werben abgelehnt (gleiche Anschrift)“.
+
+### Lieferzeit-Prüfbericht (ab 1.4.2)
+- `GET /rest/s39staffel/takt?nur=lieferzeit` zeigt, was die Lieferzeit-Automatik umstellt bzw. im Modus „Nur prüfen“ umstellen würde: Zahlen des letzten Volllaufs (täglich ab 3:00), Zahlen seit dem Volllauf und die letzten 40 Beispiele (Variante, Artikel, Nummer, von/auf). Hintergrund: Plugin-Infos landen nicht im Plenty-Log, solange dort keine Protokollierung für das Plugin eingeschaltet ist.

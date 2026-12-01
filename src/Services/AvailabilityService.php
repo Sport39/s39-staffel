@@ -44,6 +44,9 @@ class AvailabilityService
     /** @var array Zaehler fuer das Protokoll */
     private $stats = [];
 
+    /** @var array Beispiele fuer den Pruefbericht (je Lauf hoechstens 30) */
+    private $beispiele = [];
+
     private $config;
     private $stock;
     private $variations;
@@ -140,6 +143,8 @@ class AvailabilityService
         }
         $this->stats = ['seiten' => 0, 'varianten' => 0, 'auf1' => 0, 'auf2' => 0, 'fehler' => 0];
         $state = $this->loadState();
+        $warVoll = isset($state['full']);
+        $this->beispiele = [];
 
         try {
             $this->auth->processUnguarded(function () use (&$state) {
@@ -160,10 +165,56 @@ class AvailabilityService
             ]);
         }
 
+        $this->bericht($state, $warVoll);
         $this->saveState($state);
         $this->getLogger(self::PLUGIN)->info('S39Staffel::log.avail', [
             'modus' => $this->mode(), 'stand' => $state, 'zahlen' => $this->stats,
         ]);
+    }
+
+    /**
+     * Pruefbericht im Status mitschreiben: Zahlen je Volllauf (taeglich) und seit dem letzten Volllauf,
+     * dazu die letzten Beispiele. Abrufbar ueber /rest/s39staffel/takt?nur=lieferzeit.
+     */
+    private function bericht(array &$state, bool $warVoll)
+    {
+        $b = isset($state['bericht']) && is_array($state['bericht']) ? $state['bericht'] : [];
+        $leer = ['laeufe' => 0, 'seiten' => 0, 'varianten' => 0, 'auf1' => 0, 'auf2' => 0, 'fehler' => 0];
+        $key = $warVoll ? 'volllaufAktuell' : 'seitVolllauf';
+        $z = isset($b[$key]) && is_array($b[$key]) ? $b[$key] : $leer;
+        $z['laeufe'] = (int)($z['laeufe'] ?? 0) + 1;
+        foreach (['seiten', 'varianten', 'auf1', 'auf2', 'fehler'] as $k) {
+            $z[$k] = (int)($z[$k] ?? 0) + (int)($this->stats[$k] ?? 0);
+        }
+        $b[$key] = $z;
+        if ($warVoll && !isset($state['full'])) {
+            // Volllauf in diesem Lauf fertig geworden
+            $z['fertig'] = date('c');
+            $b['letzterVolllauf'] = $z;
+            unset($b['volllaufAktuell']);
+            $b['seitVolllauf'] = $leer;
+        }
+        if ($this->beispiele) {
+            $alt = isset($b['beispiele']) && is_array($b['beispiele']) ? $b['beispiele'] : [];
+            $b['beispiele'] = array_slice(array_merge($this->beispiele, $alt), 0, 40);
+        }
+        $b['modus'] = $this->mode();
+        $b['letzterLauf'] = date('c');
+        if (empty($b['seit'])) {
+            $b['seit'] = date('c');
+        }
+        $state['bericht'] = $b;
+    }
+
+    /** Pruefbericht fuer die Takt-Route. */
+    public function pruefbericht(): array
+    {
+        $state = $this->loadState();
+        $b = isset($state['bericht']) && is_array($state['bericht']) ? $state['bericht'] : [];
+        $b['modus'] = $this->mode();
+        $b['volllaufLaeuft'] = isset($state['full']) ? ('Seite ' . (int)($state['full']['page'] ?? 0)) : 'nein';
+        $b['legende'] = ['auf1' => 'wuerde auf Lieferzeit ab Lager gestellt (' . $this->availOwn() . ')', 'auf2' => 'wuerde auf Lieferantenlieferzeit gestellt (' . $this->availSupplier() . ')'];
+        return $b;
     }
 
     /* ---------------- Laeufe ---------------- */
@@ -260,6 +311,9 @@ class AvailabilityService
 
         $this->stats[$target === $own ? 'auf1' : 'auf2']++;
         $info = ['variationId' => $vid, 'itemId' => (int)$var->itemId, 'von' => $current, 'auf' => $target];
+        if (count($this->beispiele) < 30) {
+            $this->beispiele[] = ['variante' => $vid, 'artikel' => (int)$var->itemId, 'nummer' => (string)($var->number ?? ''), 'von' => $current, 'auf' => $target];
+        }
         if ($this->mode() === 'umstellen') {
             $this->variations->update(['availability' => $target], $vid);
             $this->getLogger(self::PLUGIN)->info('S39Staffel::log.availSet', $info);
