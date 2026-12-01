@@ -723,6 +723,10 @@ class PunkteService
             $n++;
             $this->vereinsanteil($b);
             $this->werbenPruefen($contactId);
+            $this->vereinLinkPruefen($contactId);
+        }
+        if ($n > 0) {
+            $this->autoUeberlassen($contactId);
         }
         return $n;
     }
@@ -907,8 +911,398 @@ class PunkteService
             'stempelkarte' => $st,
             'abholPunkte' => $this->abholPunkte(),
             'werben' => ['code' => $this->punktspiel->werbeCode($contactId), 'punkte' => $this->werbenPunkte(), 'geworben' => $geworben],
+            'verein' => $this->vereinInfo($contactId, $tn, $verein),
+            'kasse' => $this->kasse($contactId),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
+    }
+
+    /* ---------------- Vereinsbausteine ---------------- */
+
+    private function vereinLinkPunkte(): int { return max(0, (int)$this->cfg('pkVereinLink', 100)); }
+    private function vereinMin(): int { return max(500, (int)$this->cfg('pkVereinMin', 2500)); }
+    private function vereinVorlage(): int { return max(0, (int)$this->cfg('pkVereinVorlage', 0)); }
+    private function vereinCodeTage(): int { return max(7, (int)$this->cfg('pkVereinCodeTage', 180)); }
+
+    /** Komma-Liste aus der Konfiguration als Zahlen. */
+    private function zahlen(string $key): array
+    {
+        $out = [];
+        foreach (explode(',', (string)$this->cfg($key, '')) as $p) {
+            $p = (int)trim($p);
+            if ($p > 0) {
+                $out[] = $p;
+            }
+        }
+        return $out;
+    }
+
+    /** Alle Buchungen der Mannschaftskassen (optional eines Vereins). @return PunkteBuchung[] */
+    private function vereinsbuchungen(int $vereinId = 0): array
+    {
+        try {
+            $q = $this->db->query(PunkteBuchung::class)->where('konto', '=', 'verein');
+            if ($vereinId > 0) {
+                $q = $q->where('vereinId', '=', $vereinId);
+            }
+            $r = $q->get();
+        } catch (\Throwable $e) {
+            $this->err('db.verein', $e);
+            return [];
+        }
+        $out = [];
+        foreach ((array)$r as $b) {
+            if ($b instanceof PunkteBuchung && $b->konto === 'verein' && ($vereinId <= 0 || (int)$b->vereinId === $vereinId)) {
+                $out[] = $b;
+            }
+        }
+        return $out;
+    }
+
+    /** Sammelziel aus pkVereinZiele: "VereinsID;Titel;Punkte|VereinsID;Titel;Punkte". */
+    public function ziel(int $vereinId): array
+    {
+        foreach (explode('|', (string)$this->cfg('pkVereinZiele', '')) as $z) {
+            $t = explode(';', $z);
+            if (count($t) >= 3 && (int)trim($t[0]) === $vereinId && (int)trim($t[2]) > 0) {
+                return ['titel' => trim($t[1]), 'punkte' => (int)trim($t[2])];
+            }
+        }
+        return [];
+    }
+
+    /** Stand einer Mannschaftskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
+    public function vereinStand(int $vereinId, array $list = null): array
+    {
+        $list = $list === null ? $this->vereinsbuchungen($vereinId) : $list;
+        $jetzt = $this->saison(time());
+        $saldo = 0;
+        $saisonP = 0;
+        $sammler = [];
+        foreach ($list as $b) {
+            if ((int)$b->vereinId !== $vereinId || $b->status !== 'frei') {
+                continue;
+            }
+            $saldo += $b->punkte;
+            $t = strtotime((string)$b->createdAt);
+            if ($b->punkte > 0 && $t && $this->saison($t) === $jetzt) {
+                $saisonP += $b->punkte;
+                $sammler[(int)$b->contactId] = true;
+            }
+        }
+        return ['punkte' => $saldo, 'saison' => $saisonP, 'sammler' => count($sammler),
+            'saisonName' => $jetzt . '/' . substr((string)($jetzt + 1), 2)];
+    }
+
+    /** Vereins-Rangliste der Saison (alle Partnervereine mit Punkten, ohne pkVereinAus), 10 Minuten zwischengespeichert. */
+    public function rangliste(bool $frisch = false): array
+    {
+        $key = 'punktspiel/rangliste.json';
+        $c = $this->lesen($key);
+        if (!$frisch && !empty($c['zeit']) && time() - (int)$c['zeit'] < 600 && isset($c['liste'])) {
+            return $c['liste'];
+        }
+        $alle = $this->vereinsbuchungen(0);
+        $ids = [];
+        foreach ($alle as $b) {
+            $ids[(int)$b->vereinId] = true;
+        }
+        $aus = $this->zahlen('pkVereinAus');
+        $namen = [];
+        foreach ($this->punktspiel->vereine() as $v) {
+            $namen[(int)$v['id']] = $v;
+        }
+        $liste = [];
+        foreach (array_keys($ids) as $vid) {
+            if ($vid <= 0 || in_array($vid, $aus, true) || !isset($namen[$vid])) {
+                continue;
+            }
+            $st = $this->vereinStand($vid, $alle);
+            if ($st['saison'] <= 0) {
+                continue;
+            }
+            $liste[] = ['id' => $vid, 'name' => (string)$namen[$vid]['name'], 'img' => (string)($namen[$vid]['img'] ?? ''),
+                'punkte' => $st['saison'], 'sammler' => $st['sammler'], 'ziel' => $this->ziel($vid)];
+        }
+        usort($liste, function ($a, $b) {
+            return $b['punkte'] <=> $a['punkte'];
+        });
+        foreach ($liste as $i => $r) {
+            $liste[$i]['platz'] = $i + 1;
+        }
+        $this->schreiben($key, ['zeit' => time(), 'liste' => $liste]);
+        return $liste;
+    }
+
+    /** Punkte an die Mannschaftskasse uebertragen. $menge <= 0: alle freien Punkte. */
+    public function ueberlassen(int $contactId, int $menge): array
+    {
+        $tn = $this->teilnehmer($contactId);
+        $vid = (int)($tn['vereinId'] ?? 0);
+        if (!$tn || $vid <= 0) {
+            return ['fehler' => 'Punkte kannst du nur an einen Partnerverein übertragen.'];
+        }
+        $stand = $this->freieSumme($contactId);
+        if ($menge <= 0) {
+            $menge = $stand;
+        }
+        if ($menge <= 0) {
+            return ['fehler' => 'Du hast gerade keine Punkte zum Übertragen.'];
+        }
+        if ($menge > $stand) {
+            return ['fehler' => 'So viele Punkte hast du nicht (' . $stand . ' Punkte).'];
+        }
+        $ref = 'ueb:' . time() . ':' . $menge;
+        $name = (string)($tn['vereinName'] ?? 'deinen Verein');
+        $this->book(['contactId' => $contactId, 'art' => 'ueberlassen', 'punkte' => -$menge, 'status' => 'frei', 'ref' => $ref,
+            'text' => 'An die Mannschaftskasse von ' . $name]);
+        $this->book(['konto' => 'verein', 'contactId' => $contactId, 'vereinId' => $vid, 'art' => 'ueberlassen', 'punkte' => $menge,
+            'status' => 'frei', 'ref' => $ref, 'text' => 'Von einem Mitglied übertragen']);
+        $this->schreiben('punktspiel/rangliste.json', []);
+        return ['ok' => true, 'punkte' => $menge, 'verein' => $name];
+    }
+
+    /** Automatisch alle Punkte an den Verein: nach jeder Freischaltung bzw. beim Einschalten. */
+    public function autoUeberlassen(int $contactId): int
+    {
+        $tn = $this->teilnehmer($contactId);
+        if (empty($tn['auto']) || (int)($tn['vereinId'] ?? 0) <= 0) {
+            return 0;
+        }
+        $stand = $this->freieSumme($contactId);
+        if ($stand <= 0) {
+            return 0;
+        }
+        $r = $this->ueberlassen($contactId, $stand);
+        return empty($r['ok']) ? 0 : $stand;
+    }
+
+    /** Vereins-Einladungslink: beim ersten freigeschalteten Einkauf einmal pkVereinLink Punkte. */
+    public function vereinLinkPruefen(int $contactId): void
+    {
+        $tn = $this->teilnehmer($contactId);
+        if ($this->vereinLinkPunkte() <= 0 || (int)($tn['vereinLink'] ?? 0) <= 0 || !empty($tn['werber'])
+            || $this->findRef($contactId, 'vereinlink') !== null) {
+            return;
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->vereinLinkPunkte(), 'status' => 'frei',
+            'ref' => 'vereinlink', 'text' => 'Willkommensbonus: über den Einladungslink deines Vereins']);
+    }
+
+    /** Vereine, fuer die der Kontakt Ansprechpartner ist (pkVereinKontakte "VereinsID:KontaktID,..."). @return int[] */
+    private function vertritt(int $contactId): array
+    {
+        $out = [];
+        foreach (explode(',', (string)$this->cfg('pkVereinKontakte', '')) as $p) {
+            $t = explode(':', trim($p));
+            if (count($t) === 2 && (int)$t[1] === $contactId && (int)$t[0] > 0) {
+                $out[] = (int)$t[0];
+            }
+        }
+        return $out;
+    }
+
+    /** Mannschaftskasse fuer den Vereins-Ansprechpartner: Stand, offene Codes. */
+    public function kasse(int $contactId): array
+    {
+        $out = [];
+        $namen = [];
+        foreach ($this->punktspiel->vereine() as $v) {
+            $namen[(int)$v['id']] = (string)$v['name'];
+        }
+        foreach ($this->vertritt($contactId) as $vid) {
+            $list = $this->vereinsbuchungen($vid);
+            $codes = [];
+            foreach ($list as $b) {
+                if ($b->art !== 'einloesen' || $b->status !== 'frei' || $b->freiAb === '' || strpos($b->ref, 'vcode:') !== 0) {
+                    continue;
+                }
+                $code = substr($b->ref, 6);
+                if ($this->codeBenutzt($code)) {
+                    $b->freiAb = '';
+                    $b->text = trim($b->text . ' – eingelöst');
+                    $this->update($b);
+                    continue;
+                }
+                if (strtotime($b->freiAb) < time()) {
+                    $this->sperren($code);
+                    $b->status = 'storniert';
+                    $b->text = trim($b->text . ' – abgelaufen, Punkte zurück');
+                    $this->update($b);
+                    continue;
+                }
+                $codes[] = ['code' => $code, 'euro' => (int)$b->betrag, 'bis' => $b->freiAb];
+            }
+            $st = $this->vereinStand($vid, $this->vereinsbuchungen($vid));
+            $out[] = ['vereinId' => $vid, 'name' => $namen[$vid] ?? ('Verein ' . $vid), 'punkte' => $st['punkte'], 'saison' => $st['saison'],
+                'sammler' => $st['sammler'], 'ab' => $this->vereinMin(), 'codes' => $codes, 'aktiv' => $this->vereinVorlage() > 0,
+                'einloesbarEuro' => $st['punkte'] >= $this->vereinMin() ? (int)(floor($st['punkte'] / 100 / self::SCHRITT) * self::SCHRITT) : 0];
+        }
+        return $out;
+    }
+
+    /** Mannschaftskasse einloesen (nur Ansprechpartner): Code fuer die naechste Vereinsbestellung. */
+    public function vereinEinloesen(int $contactId, int $vereinId, int $euro): array
+    {
+        if (!in_array($vereinId, $this->vertritt($contactId), true)) {
+            return ['fehler' => 'Das darf nur der Ansprechpartner des Vereins.'];
+        }
+        if ($this->vereinVorlage() <= 0) {
+            return ['fehler' => 'Das Einlösen der Mannschaftskasse ist noch nicht eingerichtet.'];
+        }
+        if ($euro < self::SCHRITT || $euro % self::SCHRITT !== 0) {
+            return ['fehler' => 'Eingelöst wird in Schritten von 5 €.'];
+        }
+        $st = $this->vereinStand($vereinId);
+        if ($euro * 100 < $this->vereinMin() || $euro * 100 > $st['punkte']) {
+            return ['fehler' => 'Eingelöst werden kann ab ' . $this->vereinMin() . ' Punkten, höchstens der Stand der Kasse (' . $st['punkte'] . ' Punkte).'];
+        }
+        $info = [];
+        $kid = $this->vereinKampagne($euro, $info);
+        if ($kid <= 0) {
+            return ['fehler' => 'Das Einlösen ist gerade nicht möglich.', 'info' => $info];
+        }
+        $bis = date('c', time() + $this->vereinCodeTage() * 86400);
+        $code = '';
+        $fehler = '';
+        $this->auth->processUnguarded(function () use ($kid, $bis, $contactId, &$code, &$fehler) {
+            /** @var CouponCampaignCodeRepositoryContract $codes */
+            $codes = pluginApp(CouponCampaignCodeRepositoryContract::class);
+            for ($i = 0; $i < 3 && $code === ''; $i++) {
+                $c = $this->neuerCode($contactId + 7000000, $i);
+                try {
+                    $codes->create(['code' => $c, 'campaignId' => $kid, 'expiresAt' => $bis]);
+                    $code = $c;
+                } catch (\Throwable $e) {
+                    $fehler = $e->getMessage();
+                }
+            }
+        });
+        if ($code === '') {
+            return ['fehler' => 'Das Einlösen hat nicht geklappt. Bitte versuch es noch einmal.', 'info' => $fehler];
+        }
+        $this->book(['konto' => 'verein', 'contactId' => $contactId, 'vereinId' => $vereinId, 'art' => 'einloesen', 'punkte' => -$euro * 100,
+            'status' => 'frei', 'ref' => 'vcode:' . $code, 'betrag' => $euro, 'freiAb' => $bis, 'text' => 'Mannschaftskasse eingelöst: ' . $euro . ' € (Code ' . $code . ')']);
+        $this->schreiben('punktspiel/rangliste.json', []);
+        return ['ok' => true, 'code' => $code, 'euro' => $euro, 'bis' => $bis];
+    }
+
+    /** Nicht genutzten Vereins-Code zuruecknehmen. */
+    public function vereinZurueck(int $contactId, string $code): array
+    {
+        foreach ($this->vertritt($contactId) as $vid) {
+            foreach ($this->vereinsbuchungen($vid) as $b) {
+                if ($b->ref !== 'vcode:' . $code || $b->art !== 'einloesen' || $b->status !== 'frei' || $b->freiAb === '') {
+                    continue;
+                }
+                if ($this->codeBenutzt($code)) {
+                    $b->freiAb = '';
+                    $b->text = trim($b->text . ' – eingelöst');
+                    $this->update($b);
+                    return ['fehler' => 'Der Code wurde schon eingelöst.'];
+                }
+                $this->sperren($code);
+                $b->status = 'storniert';
+                $b->text = trim($b->text . ' – zurückgenommen');
+                $this->update($b);
+                return ['ok' => true];
+            }
+        }
+        return ['fehler' => 'Diesen Code gibt es nicht (mehr).'];
+    }
+
+    /** Kampagne fuer Vereins-Codes: Kopie der Vorlage pkVereinVorlage je Betrag (Filter werden mitkopiert). */
+    private function vereinKampagne(int $euro, array &$info = []): int
+    {
+        $tpl = $this->vereinVorlage();
+        $key = 'punktspiel/vereinkampagnen.json';
+        $map = $this->lesen($key);
+        if ((int)($map['vorlage'] ?? 0) !== $tpl) {
+            $map = ['vorlage' => $tpl];
+        }
+        if (!empty($map[(string)$euro])) {
+            return (int)$map[(string)$euro];
+        }
+        $vorlageRefs = $this->referenzen($tpl);
+        $neu = 0;
+        $this->auth->processUnguarded(function () use ($tpl, $euro, $vorlageRefs, &$neu, &$info) {
+            try {
+                /** @var CouponCampaignRepositoryContract $repo */
+                $repo = pluginApp(CouponCampaignRepositoryContract::class);
+                $t = $this->arr($repo->findById($tpl));
+                $data = [];
+                foreach (['description', 'concept', 'redeemType', 'usage', 'startsAt', 'endsAt', 'codeDurationWeeks', 'codeAssignment',
+                    'codeLength', 'campaignType', 'couponType', 'discountType', 'includeShipping', 'isPermittedForExternalReferrers',
+                    'variable', 'itemDiscountToPay', 'itemDiscountToBuy'] as $k) {
+                    if (array_key_exists($k, $t) && $t[$k] !== null && $t[$k] !== '') {
+                        $data[$k] = $t[$k];
+                    }
+                }
+                $data['name'] = 'Punktspiel Mannschaftskasse ' . $euro . ' €';
+                $data['value'] = $euro;
+                $data['minOrderValue'] = $euro;
+                $c = $this->arr($repo->create($data));
+                $neu = (int)($c['id'] ?? 0);
+                if ($neu <= 0) {
+                    $info['fehler'] = 'Kampagne nicht angelegt';
+                    return;
+                }
+                /** @var CouponCampaignReferenceRepositoryContract $refs */
+                $refs = pluginApp(CouponCampaignReferenceRepositoryContract::class);
+                $n = 0;
+                foreach ($vorlageRefs as $r) {
+                    try {
+                        $refs->create(['campaignId' => $neu, 'referenceType' => $r['referenceType'], 'value' => $r['value']]);
+                        $n++;
+                    } catch (\Throwable $e) {
+                        $info['refFehler'] = $e->getMessage();
+                    }
+                }
+                if ($n < count($vorlageRefs)) {
+                    try {
+                        $repo->delete($neu);
+                    } catch (\Throwable $e) {
+                    }
+                    $info['fehler'] = 'Filter nicht vollstaendig kopiert';
+                    $neu = 0;
+                }
+            } catch (\Throwable $e) {
+                $info['fehler'] = $e->getMessage();
+                $this->err('vereinkampagne.' . $euro, $e);
+            }
+        });
+        if ($neu > 0) {
+            $map[(string)$euro] = $neu;
+            $this->schreiben($key, $map);
+        }
+        return $neu;
+    }
+
+    /** Vereinsteil fuers Kundenkonto. */
+    private function vereinInfo(int $contactId, array $tn, int $vonDir): array
+    {
+        $vid = (int)($tn['vereinId'] ?? 0);
+        if ($vid <= 0) {
+            return [];
+        }
+        $st = $this->vereinStand($vid);
+        $platz = 0;
+        $anzahl = 0;
+        try {
+            $rl = $this->rangliste();
+            $anzahl = count($rl);
+            foreach ($rl as $r) {
+                if ((int)$r['id'] === $vid) {
+                    $platz = (int)$r['platz'];
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->err('rangliste', $e);
+        }
+        return ['id' => $vid, 'name' => (string)($tn['vereinName'] ?? ''), 'punkte' => $st['punkte'], 'saison' => $st['saison'],
+            'saisonName' => $st['saisonName'], 'sammler' => $st['sammler'], 'deinBeitrag' => $vonDir, 'ziel' => $this->ziel($vid),
+            'platz' => $platz, 'vereine' => $anzahl, 'auto' => !empty($tn['auto']), 'linkPunkte' => $this->vereinLinkPunkte(),
+            'link' => 'https://www.sport39.de/punktspiel/?v=' . $vid, 'prozent' => $this->vereinPct()];
     }
 
     /* ---------------- Einloesen ---------------- */

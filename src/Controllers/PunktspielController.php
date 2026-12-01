@@ -67,7 +67,7 @@ class PunktspielController extends Controller
             if ($verein === '') {
                 return $response->json(['ok' => false, 'error' => 'Bitte einen Verein wählen.'], 400);
             }
-            $out = $service->anmelden((int)$c->id, (int)$c->classId, $verein, (string)$request->get('freitext', ''), (string)$request->get('werber', ''));
+            $out = $service->anmelden((int)$c->id, (int)$c->classId, $verein, (string)$request->get('freitext', ''), (string)$request->get('werber', ''), (string)$request->get('vereinLink', ''));
             if (!empty($out['ok'])) {
                 try {
                     pluginApp(PunkteService::class)->willkommen((int)$c->id);
@@ -211,6 +211,81 @@ class PunktspielController extends Controller
             return $response->json($punkte->korrektur((int)$c->id, (int)$request->get('punkte', 0), (string)$request->get('text', '')));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** GET /rest/s39staffel/punktspiel/rangliste  Vereins-Rangliste der Saison (oeffentlich) */
+    public function rangliste(Response $response, PunkteService $punkte)
+    {
+        try {
+            $l = $punkte->rangliste();
+            return $response->json(['liste' => $l, 'anzahl' => count($l)]);
+        } catch (\Throwable $e) {
+            return $response->json(['liste' => [], 'error' => $e->getMessage()]);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/ueberlassen {punkte}  Punkte an die Mannschaftskasse (0 = alle) */
+    public function ueberlassen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->ueberlassen((int)$c->id, (int)$request->get('punkte', 0));
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/auto {an: 1|0}  alle Punkte automatisch an den Verein */
+    public function auto(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $an = (string)$request->get('an', '0') === '1';
+            if (!$service->setzeAuto((int)$c->id, $an)) {
+                return $response->json(['fehler' => 'Du bist noch nicht beim Punktspiel angemeldet.'], 422);
+            }
+            $n = $an ? $punkte->autoUeberlassen((int)$c->id) : 0;
+            return $response->json(['ok' => true, 'an' => $an, 'uebertragen' => $n]);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/verein/einloesen {verein, euro}  Mannschaftskasse einloesen (nur Ansprechpartner) */
+    public function vereinEinloesen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->vereinEinloesen((int)$c->id, (int)$request->get('verein', 0), (int)$request->get('euro', 0));
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/verein/zurueck {code}  Vereins-Code zuruecknehmen */
+    public function vereinZurueck(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->vereinZurueck((int)$c->id, trim((string)$request->get('code', '')));
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
         }
     }
 }
