@@ -11,6 +11,7 @@ use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
  *   verfuegbarkeit alle 15 Min. AvailabilityService::run()   (Modus aus -> tut nichts)
  *   verfuegbarkeitVoll taeglich ab 3 Uhr  AvailabilityService::startFull()
  *   mitgliederpreis alle 15 Min. MemberPriceService::run()   (Modus aus -> tut nichts)
+ *   auswertung    alle 6 Std.   PunkteService::auswertungSenden() (Mail an die Buchhaltung, je Monat einmal ab Tag 5)
  * Sperre: laeuft ein Job (juenger als 3 Min.), wird nichts gestartet.
  */
 class TaktService
@@ -50,7 +51,7 @@ class TaktService
         $s = $this->load();
         $out = [];
         foreach ($s as $k => $v) {
-            $zeit = in_array($k, ['punkte', 'verfuegbarkeit', 'verfuegbarkeitVoll', 'mitgliederpreis', 'laeuft', 'letzterTakt'], true);
+            $zeit = in_array($k, ['punkte', 'verfuegbarkeit', 'verfuegbarkeitVoll', 'mitgliederpreis', 'auswertung', 'laeuft', 'letzterTakt'], true);
             $out[$k] = ($zeit && (int)$v > 0) ? date('c', (int)$v) : $v;
         }
         return $out;
@@ -70,6 +71,9 @@ class TaktService
             if ($jetzt - $last >= $intervall) {
                 $faellig[$job] = $last;
             }
+        }
+        if ($jetzt - (int)($s['auswertung'] ?? 0) >= 21600) {
+            $faellig['auswertung'] = (int)($s['auswertung'] ?? 0);
         }
         $heute3 = strtotime(date('Y-m-d') . ' 03:00:00');
         if ($jetzt >= $heute3 && (int)($s['verfuegbarkeitVoll'] ?? 0) < $heute3) {
@@ -106,6 +110,8 @@ class TaktService
                 pluginApp(AvailabilityService::class)->startFull();
             } elseif ($job === 'mitgliederpreis') {
                 pluginApp(MemberPriceService::class)->run();
+            } elseif ($job === 'auswertung') {
+                pluginApp(PunkteService::class)->auswertungSenden();
             }
         } catch (\Throwable $e) {
             $fehler = $e->getMessage();

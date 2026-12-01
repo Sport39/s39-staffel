@@ -119,3 +119,9 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 - **Einladungslink:** `https://www.sport39.de/punktspiel/?v=VereinsID`. Verein ist bei der Anmeldung vorausgewählt; `pkVereinLink` (100) Punkte beim ersten freigeschalteten Einkauf, nur wenn kein Freunde-werben-Werber dahinter steht.
 - **Einlösen durch den Verein:** Ansprechpartner in `pkVereinKontakte` („VereinsID:KontaktID“). Im Konto sieht er die Kasse und erstellt ab `pkVereinMin` (2.500) Punkten in 5-€-Schritten einen Code (gültig `pkVereinCodeTage`, 180 Tage) für die nächste Vereinsbestellung. Voraussetzung: Vorlage-Kampagne `pkVereinVorlage`. Je Betrag wird eine Kopie angelegt.
 - Konto liefert `verein` {punkte, saison, sammler, deinBeitrag, ziel, platz, auto, link} und `kasse` (nur Ansprechpartner).
+
+## Punktspiel: Monatsauswertung für die Buchhaltung (ab 1.7.0)
+
+Am Tag `pkAuswertungTag` (Standard 5) jedes Monats schickt der Takt eine Mail an `pkAuswertungMail` (Standard buchhaltung@sport39.de) mit der Auswertung des Vormonats, als Tabelle in der Mail und als CSV-Datei (Excel) im Anhang. Erster Monat: `pkAuswertungAb` (Standard 2027-01). Inhalt nur Summen (keine Kundendaten): vergebene Punkte nach Herkunft (online, Laden) und Aktion, Abzüge (Retoure, Verfall, Korrektur), Einlösungen, Übertragungen an Vereine und der Bestand am Monatsende mit der offenen Verpflichtung in Euro (100 Punkte = 1 EUR) als Grundlage für die Rückstellung.
+
+Test (nur Testkontakte im Testmodus): `GET /rest/s39staffel/punktspiel/auswertung?monat=JJJJ-MM` (JSON, `&format=csv` als Datei), `POST /rest/s39staffel/punktspiel/auswertung/senden {monat, an}` (Testmail).

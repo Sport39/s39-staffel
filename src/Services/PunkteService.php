@@ -1970,4 +1970,306 @@ class PunkteService
         }
         return $this->onOrderCreated($orderId, true);
     }
+
+    /* ---------------- Monatsauswertung fuer die Buchhaltung ---------------- */
+
+    /** Euro-Betrag fuer Punkte (100 Punkte = 1 EUR), deutsch formatiert. */
+    private function eur(int $punkte): string
+    {
+        return number_format($punkte / 100, 2, ',', '.');
+    }
+
+    /** Herkunft eines Auftrags: online (Shop, referrerId 1) oder laden (Kasse); zwischengespeichert. */
+    private function kanal(int $orderId, array &$cache): string
+    {
+        $k = (string)$orderId;
+        if (isset($cache[$k])) {
+            return (string)$cache[$k];
+        }
+        $o = $orderId > 0 ? $this->loadOrder($orderId) : [];
+        $r = (int)floor((float)($o['referrerId'] ?? 0));
+        $v = !$o ? 'unbekannt' : ($r === 1 ? 'online' : 'laden');
+        if ($o) {
+            $cache[$k] = $v;
+        }
+        return $v;
+    }
+
+    /**
+     * Monatsauswertung (keine personenbezogenen Daten, nur Summen).
+     * $monat = "JJJJ-MM". Bewegungen = Buchungen mit Datum im Monat; Bestand = alle Buchungen bis Monatsende.
+     * Massgeblich ist der heutige Status der Buchungen (spaetere Stornos sind schon beruecksichtigt).
+     */
+    public function auswertung(string $monat): array
+    {
+        if (!preg_match('/^\d{4}-\d{2}$/', $monat)) {
+            $monat = date('Y-m', strtotime('first day of last month'));
+        }
+        $von = strtotime($monat . '-01 00:00:00');
+        $bis = strtotime('+1 month', $von) - 1;
+        $alle = [];
+        try {
+            $alle = (array)$this->db->query(PunkteBuchung::class)->get();
+        } catch (\Throwable $e) {
+            $this->err('auswertung', $e);
+        }
+        $cacheKey = 'punktspiel/herkunft.json';
+        $cache = $this->lesen($cacheKey);
+        $vorher = count($cache);
+        $b = [
+            'kaufOnline' => 0, 'kaufLaden' => 0, 'kaufUnbekannt' => 0, 'aktionImKauf' => 0, 'umsatzOnline' => 0.0, 'umsatzLaden' => 0.0,
+            'willkommen' => 0, 'newsletter' => 0, 'stempel' => 0, 'werben' => 0, 'geburtstag' => 0, 'vereinlink' => 0, 'aktionSonst' => 0,
+            'korrektur' => 0, 'erstattung' => 0, 'verfall' => 0, 'eingeloestKunde' => 0, 'eingeloestKundeEuro' => 0,
+            'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'eingeloestVerein' => 0,
+        ];
+        $s = ['kundeFrei' => 0, 'kundeVorgemerkt' => 0, 'kundeCodesOffen' => 0, 'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'vereinEingeloest' => 0,
+            'teilnehmer' => 0, 'vereine' => 0];
+        $kontakte = [];
+        $vereine = [];
+        foreach ($alle as $x) {
+            if (!($x instanceof PunkteBuchung) || $x->status === 'storniert') {
+                continue;
+            }
+            $t = strtotime((string)$x->createdAt);
+            if (!$t || $t > $bis) {
+                continue;
+            }
+            $im = $t >= $von;
+            $p = (int)$x->punkte;
+            $ref = (string)$x->ref;
+            if ($x->konto === 'verein') {
+                $vereine[(int)$x->vereinId] = true;
+                if ($x->art === 'verein') {
+                    $s['vereinAnteil'] += $p;
+                    if ($im) { $b['vereinAnteil'] += $p; }
+                } elseif ($x->art === 'ueberlassen') {
+                    $s['vereinUeberlassen'] += $p;
+                    if ($im) { $b['vereinUeberlassen'] += $p; }
+                } elseif ($x->art === 'einloesen') {
+                    $s['vereinEingeloest'] += $p;
+                    if ($im) { $b['eingeloestVerein'] += $p; }
+                }
+                continue;
+            }
+            $kontakte[(int)$x->contactId] = true;
+            // Bestand Kunde am Monatsende
+            if ($x->art === 'kauf') {
+                $frei = $x->status === 'frei' && ($x->freiAb === '' || strtotime((string)$x->freiAb) <= $bis);
+                if ($frei) {
+                    $s['kundeFrei'] += $p;
+                } else {
+                    $s['kundeVorgemerkt'] += $p;
+                }
+            } elseif ($x->art === 'einloesen' && $x->freiAb !== '' && (int)$x->orderId === 0) {
+                $s['kundeCodesOffen'] += -$p;
+                $s['kundeFrei'] += $p;
+            } elseif ($x->status === 'frei') {
+                $s['kundeFrei'] += $p;
+            } else {
+                $s['kundeVorgemerkt'] += $p;
+            }
+            if (!$im) {
+                continue;
+            }
+            // Bewegungen im Monat
+            if ($x->art === 'kauf') {
+                $k = $this->kanal((int)$x->orderId, $cache);
+                if ($k === 'online') {
+                    $b['kaufOnline'] += $p;
+                    $b['umsatzOnline'] += (float)$x->betrag;
+                } elseif ($k === 'laden') {
+                    $b['kaufLaden'] += $p;
+                    $b['umsatzLaden'] += (float)$x->betrag;
+                } else {
+                    $b['kaufUnbekannt'] += $p;
+                }
+                if (preg_match('/\+(\d+) Aktionspunkte/', (string)$x->text, $m)) {
+                    $b['aktionImKauf'] += (int)$m[1];
+                }
+            } elseif ($x->art === 'willkommen') {
+                $b['willkommen'] += $p;
+            } elseif ($x->art === 'newsletter') {
+                $b['newsletter'] += $p;
+            } elseif ($x->art === 'aktion') {
+                if (strpos($ref, 'stempel') === 0) {
+                    $b['stempel'] += $p;
+                } elseif (strpos($ref, 'werben') === 0 || strpos($ref, 'geworben') === 0) {
+                    $b['werben'] += $p;
+                } elseif (strpos($ref, 'geburtstag') === 0) {
+                    $b['geburtstag'] += $p;
+                } elseif (strpos($ref, 'vereinlink') === 0) {
+                    $b['vereinlink'] += $p;
+                } else {
+                    $b['aktionSonst'] += $p;
+                }
+            } elseif ($x->art === 'korrektur') {
+                $b['korrektur'] += $p;
+            } elseif ($x->art === 'erstattung') {
+                $b['erstattung'] += $p;
+            } elseif ($x->art === 'verfall') {
+                $b['verfall'] += $p;
+            } elseif ($x->art === 'einloesen' && $x->freiAb === '') {
+                $b['eingeloestKunde'] += $p;
+                $b['eingeloestKundeEuro'] += (int)$x->betrag;
+            } elseif ($x->art === 'ueberlassen') {
+                // Kunde -> Verein: beim Verein gezaehlt
+            }
+        }
+        if (count($cache) !== $vorher) {
+            $this->schreiben($cacheKey, $cache);
+        }
+        $s['teilnehmer'] = count($kontakte);
+        $s['vereine'] = count(array_filter(array_keys($vereine)));
+        $ausgegeben = $b['kaufOnline'] + $b['kaufLaden'] + $b['kaufUnbekannt'] + $b['willkommen'] + $b['newsletter'] + $b['stempel']
+            + $b['werben'] + $b['geburtstag'] + $b['vereinlink'] + $b['aktionSonst'] + $b['vereinAnteil'];
+        $kasse = $s['vereinAnteil'] + $s['vereinUeberlassen'] + $s['vereinEingeloest'];
+        $verpflichtung = max(0, $s['kundeFrei']) + max(0, $s['kundeCodesOffen']) + max(0, $kasse);
+        return ['monat' => $monat, 'erstellt' => date('d.m.Y H:i'), 'bewegung' => $b, 'bestand' => $s, 'ausgegeben' => $ausgegeben,
+            'kasse' => $kasse, 'verpflichtung' => $verpflichtung, 'moeglich' => max(0, $s['kundeVorgemerkt'])];
+    }
+
+    /** Zeilen der Auswertung: [Bereich, Posten, Punkte, Euro, Hinweis] */
+    private function auswertungZeilen(array $a): array
+    {
+        $b = $a['bewegung'];
+        $s = $a['bestand'];
+        $z = [];
+        $add = function ($bereich, $posten, $punkte, $hinweis = '') use (&$z) {
+            $z[] = [$bereich, $posten, (int)$punkte, $hinweis];
+        };
+        $add('Vergeben im Monat', 'Einkäufe online (sport39.de)', $b['kaufOnline'], 'Warenwert ' . number_format($b['umsatzOnline'], 2, ',', '.') . ' EUR');
+        $add('Vergeben im Monat', 'Einkäufe im Laden (Kasse)', $b['kaufLaden'], 'Warenwert ' . number_format($b['umsatzLaden'], 2, ',', '.') . ' EUR');
+        if ($b['kaufUnbekannt'] !== 0) {
+            $add('Vergeben im Monat', 'Einkäufe, Herkunft unbekannt', $b['kaufUnbekannt']);
+        }
+        $add('Vergeben im Monat', 'davon Aktionspunkte in Einkäufen', $b['aktionImKauf'], 'in den Einkaufszeilen enthalten');
+        $add('Vergeben im Monat', 'Willkommenspunkte (Anmeldung)', $b['willkommen']);
+        $add('Vergeben im Monat', 'Newsletter-Anmeldung', $b['newsletter']);
+        $add('Vergeben im Monat', 'Stempelkarte voll', $b['stempel']);
+        $add('Vergeben im Monat', 'Freunde werben', $b['werben']);
+        $add('Vergeben im Monat', 'Geburtstag', $b['geburtstag']);
+        $add('Vergeben im Monat', 'Vereins-Einladungslink', $b['vereinlink']);
+        if ($b['aktionSonst'] !== 0) {
+            $add('Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
+        }
+        $add('Vergeben im Monat', 'Vereinsanteil (Mannschaftskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
+        $add('Vergeben im Monat', 'SUMME vergeben', $a['ausgegeben']);
+        $add('Abzüge im Monat', 'Retouren / Gutschriften', $b['erstattung']);
+        $add('Abzüge im Monat', 'Verfall', $b['verfall']);
+        $add('Abzüge im Monat', 'Korrekturen', $b['korrektur']);
+        $add('Eingelöst im Monat', 'Gutscheincodes Kunden (genutzt)', $b['eingeloestKunde'], 'Nennwert ' . $b['eingeloestKundeEuro'] . ' EUR');
+        $add('Eingelöst im Monat', 'Mannschaftskassen (Vereinscodes)', $b['eingeloestVerein']);
+        $add('Umbuchung im Monat', 'Von Mitgliedern an Vereine übertragen', $b['vereinUeberlassen'], 'Kunde minus, Verein plus');
+        $add('Bestand am Monatsende', 'Kundenpunkte freigeschaltet (einlösbar)', $s['kundeFrei']);
+        $add('Bestand am Monatsende', 'Kundenpunkte vorgemerkt (noch nicht frei, Rückgaberecht)', $s['kundeVorgemerkt'], 'werden nach 30 Tagen frei, wenn nichts zurückkommt');
+        $add('Bestand am Monatsende', 'Offene Einlöse-Codes (erzeugt, noch nicht genutzt)', $s['kundeCodesOffen'], 'schon vom Punktestand abgezogen');
+        $add('Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest']);
+        $add('Bestand am Monatsende', 'OFFENE VERPFLICHTUNG (freigeschaltet + offene Codes + Kassen)', $a['verpflichtung'], 'Grundlage Rückstellung');
+        $add('Bestand am Monatsende', 'zusätzlich möglich (vorgemerkt)', $a['moeglich'], '');
+        $add('Info', 'Teilnehmende mit Buchungen', $s['teilnehmer'], 'Anzahl, keine Punkte');
+        $add('Info', 'Vereine mit Kasse', $s['vereine'], 'Anzahl, keine Punkte');
+        return $z;
+    }
+
+    /** CSV (Semikolon, UTF-8 mit BOM) fuer Excel. */
+    public function auswertungCsv(array $a): string
+    {
+        $esc = function ($v) {
+            $v = (string)$v;
+            return '"' . str_replace('"', '""', $v) . '"';
+        };
+        $out = "\xEF\xBB\xBF" . implode(';', [$esc('Punktspiel Sport39 – Monatsauswertung ' . $a['monat']), $esc('erstellt ' . $a['erstellt'] . ', 100 Punkte = 1 EUR')]) . "\r\n";
+        $out .= implode(';', array_map($esc, ['Bereich', 'Posten', 'Punkte', 'EUR', 'Hinweis'])) . "\r\n";
+        foreach ($this->auswertungZeilen($a) as $r) {
+            $info = $r[0] === 'Info';
+            $out .= implode(';', [$esc($r[0]), $esc($r[1]), $r[2], $info ? '' : $this->eur($r[2]), $esc($r[3])]) . "\r\n";
+        }
+        return $out;
+    }
+
+    /** HTML-Tabelle fuer die Mail. */
+    private function auswertungHtml(array $a): string
+    {
+        $h = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#151515">'
+            . '<p><b>Punktspiel – Monatsauswertung ' . date('m/Y', strtotime($a['monat'] . '-01')) . '</b><br>'
+            . 'Erstellt am ' . $a['erstellt'] . '. 100 Punkte = 1 EUR. Nur Summen, keine Kundendaten. Die Tabelle liegt auch als CSV (Excel) im Anhang.</p>'
+            . '<p style="font-size:16px">Offene Verpflichtung am Monatsende: <b>' . $this->eur($a['verpflichtung']) . ' EUR</b> '
+            . '<span style="color:#555">(freigeschaltete Kundenpunkte, offene Einlöse-Codes und Mannschaftskassen; zusätzlich vorgemerkt: ' . $this->eur($a['moeglich']) . ' EUR)</span></p>'
+            . '<table cellpadding="5" border="1" style="border-collapse:collapse;font-size:13px">'
+            . '<tr style="background:#151515;color:#fff"><th align="left">Bereich</th><th align="left">Posten</th><th align="right">Punkte</th><th align="right">EUR</th><th align="left">Hinweis</th></tr>';
+        $last = '';
+        foreach ($this->auswertungZeilen($a) as $r) {
+            $fett = strpos($r[1], 'SUMME') === 0 || strpos($r[1], 'OFFENE') === 0;
+            $h .= '<tr' . ($fett ? ' style="font-weight:bold;background:#f4f4f4"' : '') . '><td>' . ($r[0] !== $last ? htmlspecialchars($r[0]) : '') . '</td><td>' . htmlspecialchars($r[1])
+                . '</td><td align="right">' . number_format($r[2], 0, ',', '.') . '</td><td align="right">' . ($r[0] === 'Info' ? '' : $this->eur($r[2]))
+                . '</td><td style="color:#555">' . htmlspecialchars($r[3]) . '</td></tr>';
+            $last = $r[0];
+        }
+        return $h . '</table><p style="color:#555;font-size:12px">Hinweis: Grundlage ist der Status der Buchungen bei Erstellung (spätere Rückgaben sind dann schon abgezogen). '
+            . 'Mannschaftskassen sind keine Spenden und werden nur als Gutschrift auf Vereinsbestellungen eingelöst.</p></div>';
+    }
+
+    /**
+     * Monatsauswertung per Mail an pkAuswertungMail (Vormonat), ab Tag pkAuswertungTag, je Monat einmal,
+     * erster Monat pkAuswertungAb. $monat/$an nur fuer Tests.
+     */
+    public function auswertungSenden(string $monat = '', string $an = '', bool $erzwingen = false): array
+    {
+        $an = $an !== '' ? $an : trim((string)$this->cfg('pkAuswertungMail', 'buchhaltung@sport39.de'));
+        if ($an === '') {
+            return ['skip' => 'keine Empfaenger-Adresse'];
+        }
+        $key = 'punktspiel/auswertung.json';
+        $st = $this->lesen($key);
+        $auto = $monat === '';
+        if ($auto) {
+            $tag = max(1, min(28, (int)$this->cfg('pkAuswertungTag', 5)));
+            if ((int)date('j') < $tag) {
+                return ['skip' => 'vor Tag ' . $tag];
+            }
+            $monat = date('Y-m', strtotime(date('Y-m-01') . ' -1 month'));
+            $ab = trim((string)$this->cfg('pkAuswertungAb', '2027-01'));
+            if ($ab !== '' && $monat < $ab) {
+                return ['skip' => 'vor ' . $ab];
+            }
+            if (!$erzwingen && (string)($st['letzter'] ?? '') >= $monat) {
+                return ['skip' => 'schon gesendet', 'monat' => $monat];
+            }
+        }
+        $a = $this->auswertung($monat);
+        $csv = $this->auswertungCsv($a);
+        $datei = 'Punktspiel_Auswertung_' . $monat . '.csv';
+        $att = [];
+        try {
+            $this->storage->uploadObject(self::PLUGIN, 'punktspiel/auswertung/' . $datei, $csv, false, ['content-type' => 'text/csv']);
+            $obj = $this->storage->getObject(self::PLUGIN, 'punktspiel/auswertung/' . $datei, false);
+            if ($obj) {
+                if (!isset($obj->body) || (string)$obj->body === '') {
+                    $obj->body = $csv;
+                }
+                $att[] = $obj;
+            }
+        } catch (\Throwable $e) {
+            $this->err('auswertung.datei', $e);
+        }
+        $betreff = 'Punktspiel Monatsauswertung ' . date('m/Y', strtotime($monat . '-01')) . ': offene Verpflichtung ' . $this->eur($a['verpflichtung']) . ' EUR';
+        /** @var \Plenty\Plugin\Mail\Contracts\MailerContract $mailer */
+        $mailer = pluginApp(\Plenty\Plugin\Mail\Contracts\MailerContract::class);
+        $html = $this->auswertungHtml($a);
+        $mitAnhang = count($att) > 0;
+        try {
+            $mailer->sendHtml($html, $an, $betreff, [], [], null, $att);
+        } catch (\Throwable $e) {
+            $mitAnhang = false;
+            $mailer->sendHtml($html . '<p style="color:#b00020">Die CSV-Datei konnte nicht angehängt werden.</p>', $an, $betreff);
+        }
+        if ($auto) {
+            $st['letzter'] = $monat;
+        }
+        $st['gesendet'] = isset($st['gesendet']) && is_array($st['gesendet']) ? $st['gesendet'] : [];
+        $st['gesendet'][] = ['monat' => $monat, 'an' => $an, 'am' => $this->now(), 'anhang' => $mitAnhang];
+        $st['gesendet'] = array_slice($st['gesendet'], -24);
+        $this->schreiben($key, $st);
+        return ['ok' => true, 'monat' => $monat, 'an' => $an, 'anhang' => $mitAnhang, 'verpflichtung' => $a['verpflichtung']];
+    }
 }

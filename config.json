@@ -298,6 +298,30 @@
             "defaultValue": "2027-01-01"
           }
         },
+        "pkAuswertungMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatsauswertung per Mail an (leer = keine Mail)",
+          "options": {
+            "defaultValue": "buchhaltung@sport39.de"
+          }
+        },
+        "pkAuswertungTag": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatsauswertung senden ab Tag (1-28) fuer den Vormonat",
+          "options": {
+            "defaultValue": "5"
+          }
+        },
+        "pkAuswertungAb": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: erster Monat der Auswertung (JJJJ-MM)",
+          "options": {
+            "defaultValue": "2027-01"
+          }
+        },
         "pkPreisSaison": {
           "type": "text",
           "required": false,
