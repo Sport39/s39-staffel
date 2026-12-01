@@ -274,6 +274,16 @@ class PunktspielController extends Controller
         }
     }
 
+    /** GET /rest/s39staffel/punktspiel/verein?id=VereinsID  Vereinsdaten fuer die Teamshop-Seite (oeffentlich, nur Summen) */
+    public function verein(Request $request, Response $response, PunkteService $punkte)
+    {
+        try {
+            return $response->json($punkte->vereinOeffentlich((int)$request->get('id', 0)));
+        } catch (\Throwable $e) {
+            return $response->json(['aktiv' => false, 'error' => $e->getMessage()]);
+        }
+    }
+
     /** GET /rest/s39staffel/punktspiel/rangliste  Vereins-Rangliste der Saison (oeffentlich) */
     public function rangliste(Response $response, PunkteService $punkte)
     {

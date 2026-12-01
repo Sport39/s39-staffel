@@ -1028,6 +1028,59 @@ class PunkteService
             'saisonName' => $jetzt . '/' . substr((string)($jetzt + 1), 2)];
     }
 
+    /**
+     * Oeffentliche Vereinsdaten fuer die Teamshop-Seite (nur Summen): Kasse, Mitglieder, Plaetze, Sammelziel.
+     * 10 Minuten zwischengespeichert. Unbekannte Vereine: ['aktiv' => false].
+     */
+    public function vereinOeffentlich(int $vereinId): array
+    {
+        if ($vereinId <= 0) {
+            return ['aktiv' => false];
+        }
+        $key = 'punktspiel/verein/' . $vereinId . '.json';
+        $c = $this->lesen($key);
+        if (!empty($c['zeit']) && time() - (int)$c['zeit'] < 600 && isset($c['r'])) {
+            return $c['r'];
+        }
+        $name = '';
+        foreach ($this->punktspiel->vereine() as $v) {
+            if ((int)$v['id'] === $vereinId) {
+                $name = (string)$v['name'];
+                break;
+            }
+        }
+        if ($name === '') {
+            $r = ['aktiv' => false];
+            $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
+            return $r;
+        }
+        $st = $this->vereinStand($vereinId);
+        $rl = $this->ranglisten();
+        $pm = 0;
+        $ps = 0;
+        foreach ((array)$rl['monat'] as $e) {
+            if ((int)$e['id'] === $vereinId) {
+                $pm = (int)$e['platz'];
+            }
+        }
+        foreach ((array)$rl['saison'] as $e) {
+            if ((int)$e['id'] === $vereinId) {
+                $ps = (int)$e['platz'];
+            }
+        }
+        $aus = in_array($vereinId, $this->zahlen('pkVereinAus'), true);
+        $ziel = $this->ziel($vereinId);
+        if ($ziel) {
+            $ziel['prozent'] = (int)min(100, floor(max(0, $st['punkte']) * 100 / max(1, (int)$ziel['punkte'])));
+        }
+        $r = ['aktiv' => true, 'id' => $vereinId, 'name' => $name, 'punkte' => (int)$st['punkte'],
+            'sammler' => (int)$st['sammler'], 'platzMonat' => $aus ? 0 : $pm, 'platzSaison' => $aus ? 0 : $ps,
+            'monatName' => (string)$rl['monatName'], 'saisonName' => (string)$rl['saisonName'],
+            'ziel' => $ziel ?: null, 'rangliste' => !$aus, 'gestartet' => (bool)$rl['gestartet']];
+        $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
+        return $r;
+    }
+
     /** Vereins-Rangliste der Saison (alle Partnervereine mit Punkten, ohne pkVereinAus), 10 Minuten zwischengespeichert. */
     public function rangliste(bool $frisch = false): array
     {
