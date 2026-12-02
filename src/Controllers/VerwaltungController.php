@@ -79,6 +79,16 @@ class VerwaltungController extends Controller
         return $c;
     }
 
+    /** GET verwaltung/darf  leichter Test fuer den Menuepunkt */
+    public function darf(Response $response, ContactRepositoryContract $contacts, PunktspielService $ps)
+    {
+        try {
+            return $response->json(['ok' => $this->ich($contacts, $ps) > 0]);
+        } catch (\Throwable $e) {
+            return $response->json(['ok' => false]);
+        }
+    }
+
     /** GET verwaltung */
     public function index(Response $response, ContactRepositoryContract $contacts, PunktspielService $ps, PunkteService $pk)
     {
