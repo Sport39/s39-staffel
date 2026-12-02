@@ -508,6 +508,51 @@ class PunktspielService
         return ['datum' => (string)($s['gebDatum'] ?? ''), 'aenderungen' => (int)($s['gebAenderungen'] ?? 0), 'gesperrt' => $gesperrt];
     }
 
+    /** Erlaubte Profilwerte (Sportarten, Schuhgroessen EU 20-52 in halben Schritten, Textilgroessen Kinder/Erwachsene). */
+    public function profilWerte(): array
+    {
+        $schuh = [];
+        for ($i = 40; $i <= 104; $i++) {
+            $schuh[] = ($i % 2 === 0) ? (string)($i / 2) : (string)(($i - 1) / 2) . '.5';
+        }
+        return [
+            'sport' => ['Handball', 'Leichtathletik', 'Laufen', 'Fußball', 'Volleyball', 'Basketball', 'Fitness', 'Andere'],
+            'schuh' => $schuh,
+            'textil' => ['104', '116', '128', '140', '152', '164', '176', 'XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL', '4XL', '5XL'],
+        ];
+    }
+
+    /** Profil (Sportarten, Groessen) aus dem Plugin-Speicher. */
+    public function profil(int $contactId): array
+    {
+        $s = $this->load($this->key($contactId));
+        $p = is_array($s['profil'] ?? null) ? $s['profil'] : [];
+        return ['sport' => is_array($p['sport'] ?? null) ? array_values($p['sport']) : [], 'schuh' => (string)($p['schuh'] ?? ''),
+            'oben' => (string)($p['oben'] ?? ''), 'hose' => (string)($p['hose'] ?? '')];
+    }
+
+    /** Profil speichern; nur erlaubte Werte, unbekannte werden verworfen. */
+    public function profilSpeichern(int $contactId, string $sport, string $schuh, string $oben, string $hose): array
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return ['fehler' => 'Bitte melde dich zuerst beim Punktspiel an.'];
+        }
+        $w = $this->profilWerte();
+        $sp = [];
+        foreach (explode(',', $sport) as $x) {
+            $x = trim($x);
+            if ($x !== '' && in_array($x, $w['sport'], true) && !in_array($x, $sp, true)) {
+                $sp[] = $x;
+            }
+        }
+        $s['profil'] = ['sport' => $sp, 'schuh' => in_array($schuh, $w['schuh'], true) ? $schuh : '',
+            'oben' => in_array($oben, $w['textil'], true) ? $oben : '', 'hose' => in_array($hose, $w['textil'], true) ? $hose : '',
+            'geaendert' => date('c')];
+        $this->save($this->key($contactId), $s);
+        return ['ok' => true];
+    }
+
     /** Anschriften eines Kontakts als Vergleichsschluessel (PLZ + Strasse + Hausnummer). */
     public function anschriften(int $contactId): array
     {
