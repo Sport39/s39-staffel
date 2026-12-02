@@ -361,7 +361,8 @@ class PunkteService
         $geburtstag = (string)$fest['datum'];
         $out = ['bekannt' => false, 'gebucht' => false, 'punkte' => $this->geburtstagPunkte(),
             'aenderungFrei' => (int)$fest['aenderungen'] < 1, 'gesperrt' => (bool)$fest['gesperrt'],
-            'tag' => $geburtstag !== '' ? substr($geburtstag, 8, 2) . '.' . substr($geburtstag, 5, 2) . '.' : ''];
+            'tag' => $geburtstag !== '' ? substr($geburtstag, 8, 2) . '.' . substr($geburtstag, 5, 2) . '.' : '',
+            'datum' => substr($geburtstag, 0, 10)];
         if (!preg_match('/^(\d{4})-(\d{2})-(\d{2})/', $geburtstag, $m) || (int)$m[1] < 1900 || (int)$m[2] < 1 || (int)$m[3] < 1) {
             return $out;
         }

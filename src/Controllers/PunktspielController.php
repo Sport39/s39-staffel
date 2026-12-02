@@ -305,7 +305,7 @@ class PunktspielController extends Controller
                 return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
             }
             $r = $service->profilSpeichern((int)$c->id, (string)$request->get('sport', ''), (string)$request->get('schuh', ''),
-                (string)$request->get('oben', ''), (string)$request->get('hose', ''));
+                (string)$request->get('oben', ''), (string)$request->get('hose', ''), (string)$request->get('geb', ''));
             return $response->json($r, empty($r['fehler']) ? 200 : 422);
         } catch (\Throwable $e) {
             return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);

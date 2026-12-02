@@ -532,11 +532,30 @@ class PunktspielService
     }
 
     /** Profil speichern; nur erlaubte Werte, unbekannte werden verworfen. */
-    public function profilSpeichern(int $contactId, string $sport, string $schuh, string $oben, string $hose): array
+    public function profilSpeichern(int $contactId, string $sport, string $schuh, string $oben, string $hose, string $geb = ''): array
     {
         $s = $this->load($this->key($contactId));
         if (empty($s['seit'])) {
             return ['fehler' => 'Bitte melde dich zuerst beim Punktspiel an.'];
+        }
+        if (preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $geb, $g)) {
+            $ok = (int)$g[1] >= 1900 && date('Y-m-d', (int)strtotime($geb)) === $geb && $geb <= date('Y-m-d');
+            if (!$ok) {
+                return ['fehler' => 'Bitte ein gültiges Geburtsdatum eintragen.'];
+            }
+            $alt = (string)($s['gebDatum'] ?? '');
+            if ($alt === '') {
+                $s['gebDatum'] = $geb;
+            } elseif ($alt !== $geb) {
+                $frei = in_array($contactId, $this->ints('pkGeburtstagFreigabe', ''), true);
+                if ((int)($s['gebAenderungen'] ?? 0) >= 1 && !$frei) {
+                    return ['fehler' => 'Das Geburtsdatum kannst du nur einmal ändern. Schreib uns dafür an online@sport39.de.'];
+                }
+                $s['gebVorher'] = $alt;
+                $s['gebDatum'] = $geb;
+                $s['gebAenderungen'] = $frei ? 1 : (int)($s['gebAenderungen'] ?? 0) + 1;
+                $s['gebGeaendert'] = date('c');
+            }
         }
         $w = $this->profilWerte();
         $sp = [];
