@@ -80,8 +80,8 @@ class PunktspielController extends Controller
         }
     }
 
-    /** GET /rest/s39staffel/punktspiel/konto  Punktestand und Verlauf des angemeldeten Kunden */
-    public function konto(Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    /** GET /rest/s39staffel/punktspiel/konto[?frisch=1]  Punktestand und Verlauf des angemeldeten Kunden */
+    public function konto(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
     {
         try {
             $c = $contacts->getContact();
@@ -89,7 +89,29 @@ class PunktspielController extends Controller
                 return $response->json(['angemeldetImShop' => false]);
             }
             $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
-            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name], $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt)));
+            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name],
+                $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1')));
+        } catch (\Throwable $e) {
+            return $response->json(['error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** GET /rest/s39staffel/punktspiel/start  Status und Konto in einer Abfrage (schneller Seitenaufbau) */
+    public function start(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['status' => ['angemeldetImShop' => false, 'modus' => $service->mode()], 'konto' => null]);
+            }
+            $st = array_merge(['angemeldetImShop' => true], $service->status((int)$c->id, (int)$c->classId));
+            $kt = null;
+            if (!empty($st['angemeldet'])) {
+                $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
+                $kt = array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name],
+                    $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1'));
+            }
+            return $response->json(['status' => $st, 'konto' => $kt, 'kontaktId' => (int)$c->id]);
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
         }

@@ -130,9 +130,16 @@ class PunkteService
 
     /* ---------------- Datenbank ---------------- */
 
+    /** Buchungen je Kontakt/Konto innerhalb einer Anfrage zwischengespeichert (wird bei jedem Schreiben geleert). */
+    private $bCache = [];
+
     /** @return PunkteBuchung[] */
     private function buchungen(int $contactId, string $konto = 'kunde'): array
     {
+        $ck = $contactId . '|' . $konto;
+        if (isset($this->bCache[$ck])) {
+            return $this->bCache[$ck];
+        }
         try {
             $r = $this->db->query(PunkteBuchung::class)->where('contactId', '=', $contactId)->get();
         } catch (\Throwable $e) {
@@ -145,6 +152,7 @@ class PunkteService
                 $out[] = $b;
             }
         }
+        $this->bCache[$ck] = $out;
         return $out;
     }
 
@@ -176,12 +184,14 @@ class PunkteService
         $b->createdAt = (string)($data['createdAt'] ?? '');
         $b->createdAt = $b->createdAt ?: $this->now();
         $b->updatedAt = $this->now();
+        $this->bCache = [];
         return $this->db->save($b);
     }
 
     private function update(PunkteBuchung $b): PunkteBuchung
     {
         $b->updatedAt = $this->now();
+        $this->bCache = [];
         return $this->db->save($b);
     }
 
@@ -994,19 +1004,27 @@ class PunkteService
 
     /* ---------------- Konto ---------------- */
 
-    public function konto(int $contactId, string $email = '', string $geburtstag = ''): array
+    public function konto(int $contactId, string $email = '', string $geburtstag = '', bool $frisch = false): array
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
             return ['teilnehmer' => false];
         }
-        $this->willkommen($contactId);
-        $nl = $this->newsletter($contactId, $email);
-        $this->nachholen($contactId);
-        $this->stornoPruefen($contactId);
-        $this->freischalten($contactId);
-        $this->verfall($contactId, $this->buchungen($contactId));
-        $this->codesPruefen($contactId, 0);
+        // Pruefungen (Auftraege nachholen, Storno, Freischalten, Verfall, Codes, Lauf) hoechstens alle 10 Minuten je Kunde
+        $wk = 'punktspiel/wartung/' . $contactId . '.json';
+        $w = $this->lesen($wk);
+        $faellig = $frisch || time() - (int)($w['t'] ?? 0) >= 600;
+        $nl = (bool)($w['nl'] ?? false);
+        if ($faellig) {
+            $this->willkommen($contactId);
+            $nl = $this->newsletter($contactId, $email);
+            $this->nachholen($contactId);
+            $this->stornoPruefen($contactId);
+            $this->freischalten($contactId);
+            $this->verfall($contactId, $this->buchungen($contactId));
+            $this->codesPruefen($contactId, 0);
+            $this->schreiben($wk, ['t' => time(), 'nl' => $nl]);
+        }
         $gb = $this->geburtstag($contactId, $geburtstag);
         $geworben = 0;
         foreach ($this->buchungen($contactId) as $b) {
@@ -1017,9 +1035,11 @@ class PunkteService
         $st = $this->stempel($contactId);
         $pr = $this->profil($contactId, $tn, $gb);
         $abz = $this->abzeichen($contactId);
-        try {
-            $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
-        } catch (\Throwable $e) {
+        if ($faellig) {
+            try {
+                $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
+            } catch (\Throwable $e) {
+            }
         }
         $list = $this->buchungen($contactId);
         $frei = 0;
@@ -2214,6 +2234,7 @@ class PunkteService
             }
             try {
                 $this->db->delete($b);
+                $this->bCache = [];
                 $weg[] = $b->konto . ':' . $b->art . ':' . $b->punkte;
             } catch (\Throwable $e) {
                 $this->err('db.testAufraeumen', $e);
