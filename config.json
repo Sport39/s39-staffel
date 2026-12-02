@@ -325,7 +325,7 @@
         "pkPreisSaison": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Hauptpreis fuer den Saisonsieger der Rangliste",
+          "label": "Punktspiel: Saisonpreis Platz 1 (Hauptpreis) – Titel",
           "options": {
             "defaultValue": "Trikotsatz"
           }
@@ -333,9 +333,137 @@
         "pkPreisMonat": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Monatspreis (Standard)",
+          "label": "Punktspiel: Monatspreis Platz 1 (Monatssieger) – Titel (Standard, einzelne Monate unten abweichend)",
           "options": {
             "defaultValue": "Ballpaket"
+          }
+        },
+        "pkPreisMonatText": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 1 – Beschreibung (für „Mehr zum Preis“)",
+          "options": {
+            "defaultValue": "Ein Paket Spielbälle für euren Trainingsbetrieb – Marke und Größe sucht ihr bei uns aus."
+          }
+        },
+        "pkPreisMonatBild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 1 – Bildadresse (https://…)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat2": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 2 – Titel (leer = kein Preis)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat2Text": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 2 – Beschreibung",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat2Bild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 2 – Bildadresse",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat3": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 3 – Titel (leer = kein Preis)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat3Text": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 3 – Beschreibung",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisMonat3Bild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatspreis Platz 3 – Bildadresse",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisSaisonText": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 1 – Beschreibung",
+          "options": {
+            "defaultValue": "Ein kompletter Trikotsatz mit Hosen, mit eurem Vereinswappen und Rückennummern bedruckt."
+          }
+        },
+        "pkPreisSaisonBild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 1 – Bildadresse (https://…)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisSaison2": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 2 – Titel (leer = kein Preis)",
+          "options": {
+            "defaultValue": "Ballpaket"
+          }
+        },
+        "pkPreisSaison2Text": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 2 – Beschreibung",
+          "options": {
+            "defaultValue": "Ein Paket Spielbälle für euren Trainingsbetrieb."
+          }
+        },
+        "pkPreisSaison2Bild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 2 – Bildadresse",
+          "options": {
+            "defaultValue": ""
+          }
+        },
+        "pkPreisSaison3": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 3 – Titel (leer = kein Preis)",
+          "options": {
+            "defaultValue": "Leibchen-Satz"
+          }
+        },
+        "pkPreisSaison3Text": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 3 – Beschreibung",
+          "options": {
+            "defaultValue": "Ein Satz Leibchen fürs Training."
+          }
+        },
+        "pkPreisSaison3Bild": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Saisonpreis Platz 3 – Bildadresse",
+          "options": {
+            "defaultValue": ""
           }
         },
         "pkPreiseMonate": {
