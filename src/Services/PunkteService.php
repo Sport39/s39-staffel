@@ -449,7 +449,7 @@ class PunkteService
         if ($an === '') {
             return ['skip' => 'keine Empfaenger-Adresse'];
         }
-        $tw = trim((string)$this->cfg('pkAuffaelligTakt', 'monat'));
+        $tw = trim((string)($this->vw()['auffaelligTakt'] ?? '')) ?: trim((string)$this->cfg('pkAuffaelligTakt', 'monat'));
         $takt = preg_match('/^sofort$/i', $tw) ? 'sofort' : (preg_match('/^tag/i', $tw) ? 'tag' : (preg_match('/^woche/i', $tw) ? 'woche' : 'monat'));
         $a = $this->lesen(self::AUFF);
         $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
@@ -1016,6 +1016,7 @@ class PunkteService
         }
         $st = $this->stempel($contactId);
         $pr = $this->profil($contactId, $tn, $gb);
+        $abz = $this->abzeichen($contactId);
         try {
             $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
         } catch (\Throwable $e) {
@@ -1082,6 +1083,7 @@ class PunkteService
             'werben' => ['code' => $this->punktspiel->werbeCode($contactId), 'punkte' => $this->werbenPunkte(), 'geworben' => $geworben],
             'verein' => $this->vereinInfo($contactId, $tn, $verein),
             'kasse' => $this->kasse($contactId),
+            'abzeichen' => $abz,
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
@@ -1131,6 +1133,23 @@ class PunkteService
     /** Sammelziel aus pkVereinZiele: "VereinsID;Titel;Punkte|VereinsID;Titel;Punkte". */
     public function ziel(int $vereinId): array
     {
+        $heute = date('Y-m-d');
+        $treffer = [];
+        foreach ((array)($this->vw()['ziele'] ?? []) as $z) {
+            if ((int)($z['vereinId'] ?? 0) !== $vereinId || empty($z['aktiv']) || (int)($z['punkte'] ?? 0) <= 0) {
+                continue;
+            }
+            if ((string)($z['bis'] ?? '') !== '' && (string)$z['bis'] < $heute) {
+                continue;
+            }
+            if (!$treffer || (string)($z['angelegt'] ?? '') > (string)($treffer['angelegt'] ?? '')) {
+                $treffer = $z;
+            }
+        }
+        if ($treffer) {
+            return ['titel' => (string)$treffer['titel'], 'punkte' => (int)$treffer['punkte'], 'euro' => (float)($treffer['euro'] ?? 0),
+                'bis' => (string)($treffer['bis'] ?? '')];
+        }
         foreach (explode('|', (string)$this->cfg('pkVereinZiele', '')) as $z) {
             $t = explode(';', $z);
             if (count($t) >= 3 && (int)trim($t[0]) === $vereinId && (int)trim($t[2]) > 0) {
@@ -1265,7 +1284,7 @@ class PunkteService
             'saisonVon' => date('d.m.Y', $saisonVon),
             'saisonBis' => '30.06.' . ($sa + 1),
             'monatName' => $this->monatName($jetzt),
-            'preisSaison' => (string)$this->cfg('pkPreisSaison', 'Trikotsatz'),
+            'preisSaison' => $this->saisonPreis($jetzt),
             'preisMonat' => $this->monatsPreis($jetzt),
             'preise' => $this->preise($jetzt),
             'vormonat' => $vor,
@@ -1335,15 +1354,39 @@ class PunkteService
             if ($titel === '') {
                 continue;
             }
-            $out[] = ['typ' => $f[0], 'platz' => $f[1], 'titel' => $titel, 'text' => trim((string)$this->cfg($f[2] . 'Text', '')),
+            $out[$f[0] . $f[1]] = ['typ' => $f[0], 'platz' => $f[1], 'titel' => $titel, 'text' => trim((string)$this->cfg($f[2] . 'Text', '')),
                 'bild' => trim((string)$this->cfg($f[2] . 'Bild', ''))];
         }
-        return $out;
+        $ym = date('Y-m', $t);
+        $sa = $this->saison($t);
+        $saName = $sa . '/' . substr((string)($sa + 1), 2);
+        foreach ((array)($this->vw()['preise'] ?? []) as $p) {
+            $typ = (string)($p['typ'] ?? '');
+            $zr = (string)($p['zeitraum'] ?? '');
+            if (!(($typ === 'monat' && $zr === $ym) || ($typ === 'saison' && $zr === $saName))) {
+                continue;
+            }
+            $pl = max(1, min(3, (int)($p['platz'] ?? 1)));
+            $out[$typ . $pl] = ['typ' => $typ, 'platz' => $pl, 'titel' => trim((string)($p['titel'] ?? '')), 'text' => trim((string)($p['text'] ?? '')),
+                'bild' => trim((string)($p['bild'] ?? ''))];
+        }
+        $liste = [];
+        foreach (['monat1', 'monat2', 'monat3', 'saison1', 'saison2', 'saison3'] as $k) {
+            if (isset($out[$k]) && $out[$k]['titel'] !== '') {
+                $liste[] = $out[$k];
+            }
+        }
+        return $liste;
     }
 
     private function monatsPreis(int $t): string
     {
         $ym = date('Y-m', $t);
+        foreach ((array)($this->vw()['preise'] ?? []) as $p) {
+            if ((string)($p['typ'] ?? '') === 'monat' && (string)($p['zeitraum'] ?? '') === $ym && (int)($p['platz'] ?? 1) === 1 && trim((string)($p['titel'] ?? '')) !== '') {
+                return trim((string)$p['titel']);
+            }
+        }
         foreach (explode('|', (string)$this->cfg('pkPreiseMonate', '')) as $z) {
             $p = explode(';', $z, 2);
             if (count($p) === 2 && trim($p[0]) === $ym && trim($p[1]) !== '') {
@@ -1351,6 +1394,16 @@ class PunkteService
             }
         }
         return (string)$this->cfg('pkPreisMonat', 'Ballpaket');
+    }
+
+    private function saisonPreis(int $t): string
+    {
+        foreach ($this->preise($t) as $p) {
+            if ($p['typ'] === 'saison' && (int)$p['platz'] === 1) {
+                return (string)$p['titel'];
+            }
+        }
+        return (string)$this->cfg('pkPreisSaison', 'Trikotsatz');
     }
 
     /** Punkte an die Mannschaftskasse uebertragen. $menge <= 0: alle freien Punkte. */
@@ -2228,7 +2281,7 @@ class PunkteService
      * $monat = "JJJJ-MM". Bewegungen = Buchungen mit Datum im Monat; Bestand = alle Buchungen bis Monatsende.
      * Massgeblich ist der heutige Status der Buchungen (spaetere Stornos sind schon beruecksichtigt).
      */
-    public function auswertung(string $monat): array
+    public function auswertung(string $monat, array $vorgeladen = null): array
     {
         if (!preg_match('/^\d{4}-\d{2}$/', $monat)) {
             $monat = date('Y-m', strtotime('first day of last month'));
@@ -2236,10 +2289,14 @@ class PunkteService
         $von = strtotime($monat . '-01 00:00:00');
         $bis = strtotime('+1 month', $von) - 1;
         $alle = [];
-        try {
-            $alle = (array)$this->db->query(PunkteBuchung::class)->get();
-        } catch (\Throwable $e) {
-            $this->err('auswertung', $e);
+        if ($vorgeladen !== null) {
+            $alle = $vorgeladen;
+        } else {
+            try {
+                $alle = (array)$this->db->query(PunkteBuchung::class)->get();
+            } catch (\Throwable $e) {
+                $this->err('auswertung', $e);
+            }
         }
         $cacheKey = 'punktspiel/herkunft.json';
         $cache = $this->lesen($cacheKey);
@@ -2247,6 +2304,7 @@ class PunkteService
         $b = [
             'kaufOnline' => 0, 'kaufLaden' => 0, 'kaufUnbekannt' => 0, 'aktionImKauf' => 0, 'umsatzOnline' => 0.0, 'umsatzLaden' => 0.0,
             'willkommen' => 0, 'newsletter' => 0, 'stempel' => 0, 'werben' => 0, 'geburtstag' => 0, 'vereinlink' => 0, 'aktionSonst' => 0,
+            'profil' => 0, 'abzeichen' => 0, 'veranstaltung' => 0,
             'korrektur' => 0, 'erstattung' => 0, 'verfall' => 0, 'eingeloestKunde' => 0, 'eingeloestKundeEuro' => 0,
             'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'eingeloestVerein' => 0,
         ];
@@ -2327,6 +2385,12 @@ class PunkteService
                     $b['geburtstag'] += $p;
                 } elseif (strpos($ref, 'vereinlink') === 0) {
                     $b['vereinlink'] += $p;
+                } elseif ($ref === 'profil') {
+                    $b['profil'] += $p;
+                } elseif (strpos($ref, 'abzeichen:') === 0) {
+                    $b['abzeichen'] += $p;
+                } elseif (strpos($ref, 'veranstaltung:') === 0) {
+                    $b['veranstaltung'] += $p;
                 } else {
                     $b['aktionSonst'] += $p;
                 }
@@ -2349,7 +2413,8 @@ class PunkteService
         $s['teilnehmer'] = count($kontakte);
         $s['vereine'] = count(array_filter(array_keys($vereine)));
         $ausgegeben = $b['kaufOnline'] + $b['kaufLaden'] + $b['kaufUnbekannt'] + $b['willkommen'] + $b['newsletter'] + $b['stempel']
-            + $b['werben'] + $b['geburtstag'] + $b['vereinlink'] + $b['aktionSonst'] + $b['vereinAnteil'];
+            + $b['werben'] + $b['geburtstag'] + $b['vereinlink'] + $b['aktionSonst'] + $b['vereinAnteil']
+            + $b['profil'] + $b['abzeichen'] + $b['veranstaltung'];
         $kasse = $s['vereinAnteil'] + $s['vereinUeberlassen'] + $s['vereinEingeloest'];
         $verpflichtung = max(0, $s['kundeFrei']) + max(0, $s['kundeCodesOffen']) + max(0, $kasse);
         return ['monat' => $monat, 'erstellt' => date('d.m.Y H:i'), 'bewegung' => $b, 'bestand' => $s, 'ausgegeben' => $ausgegeben,
@@ -2384,6 +2449,9 @@ class PunkteService
         $this->zeile($z, 'Vergeben im Monat', 'Freunde werben', $b['werben']);
         $this->zeile($z, 'Vergeben im Monat', 'Geburtstag', $b['geburtstag']);
         $this->zeile($z, 'Vergeben im Monat', 'Vereins-Einladungslink', $b['vereinlink']);
+        $this->zeile($z, 'Vergeben im Monat', 'Profil vollständig', $b['profil'] ?? 0);
+        $this->zeile($z, 'Vergeben im Monat', 'Abzeichen', $b['abzeichen'] ?? 0);
+        $this->zeile($z, 'Vergeben im Monat', 'Veranstaltungen', $b['veranstaltung'] ?? 0);
         if ($b['aktionSonst'] !== 0) {
             $this->zeile($z, 'Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
         }
@@ -2453,6 +2521,9 @@ class PunkteService
         $key = 'punktspiel/auswertung.json';
         $st = $this->lesen($key);
         $auto = $monat === '';
+        if ($auto && empty($this->vw()['monatsmail'])) {
+            return ['skip' => 'Monatsmail aus (Download im Controllcenter)'];
+        }
         if ($auto) {
             $tag = max(1, min(28, (int)$this->cfg('pkAuswertungTag', 5)));
             if ((int)date('j') < $tag) {
@@ -2502,5 +2573,386 @@ class PunkteService
         $st['gesendet'] = array_slice($st['gesendet'], -24);
         $this->schreiben($key, $st);
         return ['ok' => true, 'monat' => $monat, 'an' => $an, 'anhang' => $mitAnhang, 'verpflichtung' => $a['verpflichtung']];
+    }
+
+    /* ---------------- Verwaltung (Controllcenter) ---------------- */
+
+    const VW = 'punktspiel/verwaltung.json';
+    private $vwCache = null;
+
+    /** Daten aus dem Controllcenter: ziele, preise, abzeichen, veranstaltungen, aktionen, auffaelligTakt, monatsmail. */
+    public function vw(): array
+    {
+        if ($this->vwCache === null) {
+            $this->vwCache = $this->lesen(self::VW);
+        }
+        return $this->vwCache;
+    }
+
+    public function vwSpeichern(array $d): void
+    {
+        $d['geaendert'] = $this->now();
+        $this->schreiben(self::VW, $d);
+        $this->vwCache = $d;
+        $this->schreiben('punktspiel/rangliste.json', []);
+    }
+
+    /** Vereins-Cache leeren (z. B. nach neuem Sammelziel). */
+    public function vereinCacheLeeren(int $vereinId): void
+    {
+        if ($vereinId > 0) {
+            $this->schreiben('punktspiel/verein/' . $vereinId . '.json', []);
+        }
+    }
+
+    /**
+     * Abzeichen pruefen und neu erreichte buchen (art aktion, ref abzeichen:<id>, einmalig).
+     * Regeln: kaeufe:N (freigeschaltete Einkaeufe), veranstaltung:N, werben:N, profil, verein (Punkte uebertragen), stempel (volle Karte).
+     */
+    public function abzeichen(int $contactId): array
+    {
+        $def = (array)($this->vw()['abzeichen'] ?? []);
+        if (!$def) {
+            return [];
+        }
+        $list = $this->buchungen($contactId);
+        $n = ['kaeufe' => 0, 'veranstaltung' => 0, 'werben' => 0, 'profil' => 0, 'verein' => 0, 'stempel' => 0];
+        $hat = [];
+        foreach ($list as $b) {
+            $r = (string)$b->ref;
+            if ($b->art === 'kauf' && $b->status === 'frei') {
+                $n['kaeufe']++;
+            } elseif ($b->status !== 'storniert' && strpos($r, 'veranstaltung:') === 0) {
+                $n['veranstaltung']++;
+            } elseif ($b->status !== 'storniert' && strpos($r, 'werben:') === 0) {
+                $n['werben']++;
+            } elseif ($r === 'profil') {
+                $n['profil']++;
+            } elseif ($b->art === 'ueberlassen') {
+                $n['verein']++;
+            } elseif (strpos($r, 'stempel') === 0) {
+                $n['stempel']++;
+            }
+            if (strpos($r, 'abzeichen:') === 0) {
+                $hat[substr($r, 10)] = (string)$b->createdAt;
+            }
+        }
+        $out = [];
+        foreach ($def as $a) {
+            $id = (string)($a['id'] ?? '');
+            if ($id === '' || empty($a['aktiv'])) {
+                continue;
+            }
+            $teile = explode(':', (string)($a['regel'] ?? ''));
+            $art = (string)$teile[0];
+            $ziel = max(1, (int)($teile[1] ?? 1));
+            $ist = (int)($n[$art] ?? 0);
+            $erreicht = isset($hat[$id]);
+            if (!$erreicht && isset($n[$art]) && $ist >= $ziel) {
+                $pkt = max(0, (int)($a['punkte'] ?? 50));
+                $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $pkt, 'status' => 'frei',
+                    'ref' => 'abzeichen:' . $id, 'text' => 'Abzeichen „' . (string)($a['titel'] ?? '') . '“']);
+                $hat[$id] = $this->now();
+                $erreicht = true;
+            }
+            $out[] = ['id' => $id, 'titel' => (string)($a['titel'] ?? ''), 'text' => (string)($a['text'] ?? ''), 'kuerzel' => (string)($a['kuerzel'] ?? ''),
+                'punkte' => (int)($a['punkte'] ?? 50), 'erreicht' => $erreicht, 'am' => (string)($hat[$id] ?? ''), 'stand' => min($ist, $ziel), 'ziel' => $ziel];
+        }
+        return $out;
+    }
+
+    /** Veranstaltung zu Code oder ID. */
+    public function veranstaltung(string $codeOderId): array
+    {
+        foreach ((array)($this->vw()['veranstaltungen'] ?? []) as $v) {
+            if ((string)($v['code'] ?? '') === $codeOderId || (string)($v['id'] ?? '') === $codeOderId) {
+                return $v;
+            }
+        }
+        return [];
+    }
+
+    /**
+     * Einchecken bei einer Veranstaltung (Gast per QR-Code oder Mitarbeiter per Clubkarte).
+     * Nur am Veranstaltungstag, nur Teilnehmende, je Person und Veranstaltung einmal.
+     */
+    public function einchecken(int $contactId, string $codeOderId, string $wie): array
+    {
+        $v = $this->veranstaltung($codeOderId);
+        if (!$v || empty($v['aktiv'])) {
+            return ['fehler' => 'Veranstaltung nicht gefunden.'];
+        }
+        $name = (string)($v['name'] ?? 'Veranstaltung');
+        if ((string)($v['datum'] ?? '') !== date('Y-m-d')) {
+            return ['fehler' => 'Einchecken geht nur am Tag der Veranstaltung (' . date('d.m.Y', strtotime((string)$v['datum'])) . ').', 'name' => $name];
+        }
+        if (!$this->teilnehmer($contactId)) {
+            return ['fehler' => 'Kein Punktspiel-Konto.', 'keinKonto' => true, 'name' => $name];
+        }
+        $ref = 'veranstaltung:' . (string)$v['id'];
+        if ($this->findRef($contactId, $ref) !== null) {
+            return ['fehler' => 'Schon eingecheckt.', 'schon' => true, 'name' => $name, 'punkte' => 0];
+        }
+        $pkt = max(0, (int)($v['punkte'] ?? 0));
+        $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $pkt, 'status' => 'frei', 'ref' => $ref,
+            'text' => 'Veranstaltung: ' . $name . ($wie === 'scan' ? ' (eingecheckt im Laden)' : '')]);
+        $this->abzeichen($contactId);
+        return ['ok' => true, 'name' => $name, 'punkte' => $pkt];
+    }
+
+    /** Anzahl Eingecheckte je Veranstaltung. */
+    public function eingecheckt(string $id): int
+    {
+        try {
+            $r = $this->db->query(PunkteBuchung::class)->where('ref', '=', 'veranstaltung:' . $id)->get();
+            $n = 0;
+            foreach ((array)$r as $b) {
+                if ($b instanceof PunkteBuchung && $b->status !== 'storniert') {
+                    $n++;
+                }
+            }
+            return $n;
+        } catch (\Throwable $e) {
+            $this->err('db.eingecheckt', $e);
+        }
+        return 0;
+    }
+
+    /** Punkte von Hand buchen (Controllcenter). */
+    public function verwaltungBuchen(int $contactId, int $punkte, string $grund, int $von): array
+    {
+        if ($punkte === 0 || $punkte > 100000 || $punkte < -100000) {
+            return ['fehler' => 'Punkte zwischen -100.000 und 100.000 (nicht 0).'];
+        }
+        if (!$this->teilnehmer($contactId)) {
+            return ['fehler' => 'Dieses Konto nimmt nicht am Punktspiel teil.'];
+        }
+        $grund = trim($grund);
+        if ($grund === '') {
+            return ['fehler' => 'Bitte einen Grund angeben.'];
+        }
+        $this->book(['contactId' => $contactId, 'art' => 'korrektur', 'punkte' => $punkte, 'status' => 'frei',
+            'ref' => 'manuell:' . $von . ':' . date('YmdHis'), 'text' => $grund]);
+        return ['ok' => true, 'stand' => $this->freieSumme($contactId)];
+    }
+
+    /** Kundenansicht im Controllcenter. */
+    public function kundeInfo(int $contactId): array
+    {
+        $tn = $this->teilnehmer($contactId);
+        $list = $this->buchungen($contactId);
+        usort($list, function ($a, $b) {
+            return $b->createdAt <=> $a->createdAt;
+        });
+        $frei = 0;
+        $vor = 0;
+        $verlauf = [];
+        foreach ($list as $b) {
+            if ($b->status === 'frei') {
+                $frei += $b->punkte;
+            } elseif ($b->status === 'vorgemerkt') {
+                $vor += $b->punkte;
+            }
+            if (count($verlauf) < 20 && $b->status !== 'storniert' && !($b->art === 'erstattung' && $b->punkte === 0)) {
+                $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status, 'text' => $b->text, 'orderId' => $b->orderId];
+            }
+        }
+        $vname = '';
+        $vid = (int)($tn['vereinId'] ?? 0);
+        if ($vid > 0) {
+            foreach ($this->punktspiel->vereine() as $v) {
+                if ((int)$v['id'] === $vid) {
+                    $vname = (string)$v['name'];
+                }
+            }
+        }
+        $auff = [];
+        foreach ((array)($this->lesen(self::AUFF)['faelle'] ?? []) as $k => $x) {
+            if ((int)($x['contactId'] ?? 0) === $contactId && empty($x['erledigt'])) {
+                $auff[] = (string)$x['text'];
+            }
+        }
+        return ['id' => $contactId, 'name' => $this->punktspiel->kontaktName($contactId), 'teilnehmer' => (bool)$tn, 'verein' => $vname,
+            'seit' => (string)($tn['seit'] ?? ''), 'punkte' => $frei, 'vorgemerkt' => $vor, 'verlauf' => $verlauf, 'auffaellig' => $auff];
+    }
+
+    /** Liste auffaelliger Konten fuer das Controllcenter. */
+    public function auffaelligListe(): array
+    {
+        $out = [];
+        foreach ((array)($this->lesen(self::AUFF)['faelle'] ?? []) as $k => $x) {
+            $out[] = ['key' => (string)$k, 'contactId' => (int)($x['contactId'] ?? 0), 'am' => (string)($x['am'] ?? ''), 'text' => (string)($x['text'] ?? ''),
+                'gemeldet' => (string)($x['gemeldet'] ?? ''), 'erledigt' => (string)($x['erledigt'] ?? '')];
+        }
+        usort($out, function ($a, $b) {
+            return $b['am'] <=> $a['am'];
+        });
+        return $out;
+    }
+
+    public function auffaelligErledigt(string $key, bool $erledigt): array
+    {
+        $a = $this->lesen(self::AUFF);
+        if (!isset($a['faelle'][$key])) {
+            return ['fehler' => 'Eintrag nicht gefunden.'];
+        }
+        $a['faelle'][$key]['erledigt'] = $erledigt ? $this->now() : '';
+        $this->schreiben(self::AUFF, $a);
+        return ['ok' => true];
+    }
+
+    /** Kennzahlen fuer die Uebersicht. */
+    public function uebersicht(): array
+    {
+        $alle = [];
+        try {
+            $alle = (array)$this->db->query(PunkteBuchung::class)->get();
+        } catch (\Throwable $e) {
+            $this->err('uebersicht', $e);
+        }
+        $kontakte = [];
+        $frei = 0;
+        $vor = 0;
+        $kasse = 0;
+        $monat = 0;
+        $ym = date('Y-m');
+        foreach ($alle as $b) {
+            if (!($b instanceof PunkteBuchung) || $b->status === 'storniert') {
+                continue;
+            }
+            if ($b->konto === 'verein') {
+                if ($b->status === 'frei') {
+                    $kasse += $b->punkte;
+                }
+                continue;
+            }
+            $kontakte[(int)$b->contactId] = true;
+            if ($b->status === 'frei') {
+                $frei += $b->punkte;
+            } else {
+                $vor += $b->punkte;
+            }
+            if ($b->punkte > 0 && substr((string)$b->createdAt, 0, 7) === $ym && $b->art !== 'einloesen') {
+                $monat += $b->punkte;
+            }
+        }
+        $offen = 0;
+        foreach ($this->auffaelligListe() as $x) {
+            if ($x['erledigt'] === '') {
+                $offen++;
+            }
+        }
+        $ziele = 0;
+        $heute = date('Y-m-d');
+        foreach ((array)($this->vw()['ziele'] ?? []) as $z) {
+            if (!empty($z['aktiv']) && ((string)($z['bis'] ?? '') === '' || (string)$z['bis'] >= $heute)) {
+                $ziele++;
+            }
+        }
+        return ['teilnehmende' => count($kontakte), 'punkteFrei' => $frei, 'punkteVorgemerkt' => $vor, 'kassen' => $kasse,
+            'vergebenMonat' => $monat, 'zieleAktiv' => $ziele, 'auffaellig' => $offen];
+    }
+
+    /** Stand einer Mannschaftskasse (fuer Sammelziele im Controllcenter). */
+    public function kassenStand(int $vereinId): int
+    {
+        $st = $this->vereinStand($vereinId);
+        return (int)$st['punkte'];
+    }
+
+    /**
+     * Auswertung fuer einen Monat (JJJJ-MM) oder ein Jahr (JJJJ) als Tabelle:
+     * spalten = Monate (+ Jahr), zeilen = [bereich, posten, werte[], hinweis]. Bewegungen summiert, Bestand = Stand am Ende.
+     */
+    public function auswertungTabelle(string $zeitraum): array
+    {
+        $alle = [];
+        try {
+            $alle = (array)$this->db->query(PunkteBuchung::class)->get();
+        } catch (\Throwable $e) {
+            $this->err('auswertungTabelle', $e);
+        }
+        $monate = [];
+        if (preg_match('/^\d{4}$/', $zeitraum)) {
+            $bisMonat = (int)$zeitraum === (int)date('Y') ? (int)date('n') : 12;
+            for ($m = 1; $m <= $bisMonat; $m++) {
+                $monate[] = $zeitraum . '-' . sprintf('%02d', $m);
+            }
+            $jahr = true;
+        } else {
+            if (!preg_match('/^\d{4}-\d{2}$/', $zeitraum)) {
+                $zeitraum = date('Y-m');
+            }
+            $monate[] = $zeitraum;
+            $jahr = false;
+        }
+        $namen = ['', 'Jan', 'Feb', 'Mär', 'Apr', 'Mai', 'Jun', 'Jul', 'Aug', 'Sep', 'Okt', 'Nov', 'Dez'];
+        $spalten = [];
+        $zeilen = [];
+        $reihe = [];
+        $verpf = [];
+        foreach ($monate as $i => $m) {
+            $a = $this->auswertung($m, $alle);
+            $spalten[] = $namen[(int)substr($m, 5, 2)] . ' ' . substr($m, 0, 4);
+            $verpf[] = (int)$a['verpflichtung'];
+            foreach ($this->auswertungZeilen($a) as $r) {
+                $k = $r[0] . '|' . $r[1];
+                if (!isset($zeilen[$k])) {
+                    $zeilen[$k] = ['bereich' => $r[0], 'posten' => $r[1], 'werte' => [], 'hinweis' => $r[3]];
+                    $reihe[] = $k;
+                }
+                $zeilen[$k]['werte'][$i] = (int)$r[2];
+            }
+        }
+        $n = count($monate);
+        $out = [];
+        foreach ($reihe as $k) {
+            $z = $zeilen[$k];
+            $w = [];
+            for ($i = 0; $i < $n; $i++) {
+                $w[] = (int)($z['werte'][$i] ?? 0);
+            }
+            $stand = strpos($z['bereich'], 'Bestand') === 0 || $z['bereich'] === 'Info';
+            if ($jahr) {
+                $summe = 0;
+                foreach ($w as $x) {
+                    $summe += $x;
+                }
+                $w[] = $stand ? $w[$n - 1] : $summe;
+            }
+            $bereich = str_replace(' im Monat', $jahr ? ' im Zeitraum' : ' im Monat', $z['bereich']);
+            $bereich = str_replace('Bestand am Monatsende', $jahr ? 'Bestand am Ende' : 'Bestand am Monatsende', $bereich);
+            $out[] = ['bereich' => $bereich, 'posten' => $z['posten'], 'werte' => $w, 'hinweis' => $jahr ? '' : $z['hinweis'], 'info' => $z['bereich'] === 'Info'];
+        }
+        if ($jahr) {
+            $spalten[] = 'Jahr ' . $zeitraum;
+        }
+        $ende = $jahr ? ((int)$zeitraum === (int)date('Y') ? date('d.m.Y') : '31.12.' . $zeitraum) : date('t.m.Y', strtotime($monate[0] . '-01'));
+        return ['zeitraum' => $zeitraum, 'jahr' => $jahr, 'spalten' => $spalten, 'zeilen' => $out, 'erstellt' => date('d.m.Y H:i'),
+            'verpflichtung' => $verpf[$n - 1] ?? 0, 'verpflichtungMonate' => $verpf, 'stichtag' => $ende];
+    }
+
+    /** Tabelle als CSV (Semikolon, UTF-8 mit BOM): Punkte und EUR je Spalte. */
+    public function auswertungTabelleCsv(array $t): string
+    {
+        $titel = $t['jahr'] ? 'Jahresauswertung ' . $t['zeitraum'] : 'Monatsauswertung ' . $t['zeitraum'];
+        $out = "\xEF\xBB\xBF" . $this->csvFeld('Punktspiel Sport39 – ' . $titel) . ';' . $this->csvFeld('erstellt ' . $t['erstellt'] . ', 100 Punkte = 1 EUR') . "\r\n";
+        $kopf = ['"Bereich"', '"Posten"'];
+        foreach ($t['spalten'] as $sp) {
+            $kopf[] = $this->csvFeld($sp . ' Punkte');
+            $kopf[] = $this->csvFeld($sp . ' EUR');
+        }
+        $kopf[] = '"Hinweis"';
+        $out .= implode(';', $kopf) . "\r\n";
+        foreach ($t['zeilen'] as $z) {
+            $r = [$this->csvFeld($z['bereich']), $this->csvFeld($z['posten'])];
+            foreach ($z['werte'] as $w) {
+                $r[] = (string)$w;
+                $r[] = $z['info'] ? '' : $this->eur((int)$w);
+            }
+            $r[] = $this->csvFeld($z['hinweis']);
+            $out .= implode(';', $r) . "\r\n";
+        }
+        return $out;
     }
 }
