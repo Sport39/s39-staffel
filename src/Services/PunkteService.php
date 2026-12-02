@@ -1155,6 +1155,7 @@ class PunkteService
             'monatName' => $this->monatName($jetzt),
             'preisSaison' => (string)$this->cfg('pkPreisSaison', 'Trikotsatz'),
             'preisMonat' => $this->monatsPreis($jetzt),
+            'preise' => $this->preise($jetzt),
             'vormonat' => $vor,
             'gestartet' => !$ab || $jetzt >= $ab,
             'start' => $ab ? date('d.m.Y', $ab) : '',
@@ -1208,6 +1209,26 @@ class PunkteService
     }
 
     /** Monatspreis: pkPreiseMonate "JJJJ-MM;Preis|…", sonst pkPreisMonat. */
+    /**
+     * Alle Preise mit Beschreibung und Bild fuer Rangliste und Konto.
+     * Monat: Platz 1 (pkPreisMonat bzw. pkPreiseMonate), optional Platz 2/3; Saison: Platz 1-3. Leere Titel fallen weg.
+     */
+    public function preise(int $t): array
+    {
+        $out = [];
+        $felder = [['monat', 1, 'pkPreisMonat'], ['monat', 2, 'pkPreisMonat2'], ['monat', 3, 'pkPreisMonat3'],
+            ['saison', 1, 'pkPreisSaison'], ['saison', 2, 'pkPreisSaison2'], ['saison', 3, 'pkPreisSaison3']];
+        foreach ($felder as $f) {
+            $titel = $f[2] === 'pkPreisMonat' ? $this->monatsPreis($t) : trim((string)$this->cfg($f[2], ''));
+            if ($titel === '') {
+                continue;
+            }
+            $out[] = ['typ' => $f[0], 'platz' => $f[1], 'titel' => $titel, 'text' => trim((string)$this->cfg($f[2] . 'Text', '')),
+                'bild' => trim((string)$this->cfg($f[2] . 'Bild', ''))];
+        }
+        return $out;
+    }
+
     private function monatsPreis(int $t): string
     {
         $ym = date('Y-m', $t);
