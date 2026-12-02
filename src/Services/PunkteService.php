@@ -80,6 +80,7 @@ class PunkteService
     private function stempelMin(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkStempelMin', 50))); }
     private function stempelAnzahl(): int { return max(1, (int)$this->cfg('pkStempelAnzahl', 5)); }
     private function stempelPunkte(): int { return max(0, (int)$this->cfg('pkStempelPunkte', 250)); }
+    private function profilPunkte(): int { return max(0, (int)$this->cfg('pkProfil', 100)); }
     private function werbenPunkte(): int { return max(0, (int)$this->cfg('pkWerben', 100)); }
     private function werbenNeuTage(): int { return max(0, (int)$this->cfg('pkWerbenNeuTage', 30)); }
     private $abholCache = [];
@@ -387,6 +388,26 @@ class PunkteService
             }
         }
         return $out;
+    }
+
+    /**
+     * Profil-Stand: 6 Angaben (Verein, Geburtsdatum, Sportart, Schuh, Oberteil, Hose).
+     * Sind alle da, gibt es einmalig pkProfil Punkte (Ref "profil").
+     */
+    public function profil(int $contactId, array $tn, array $gb): array
+    {
+        $p = $this->punktspiel->profil($contactId);
+        $verein = (int)($tn['vereinId'] ?? 0) > 0 || !empty($tn['seit']);
+        $n = ($verein ? 1 : 0) + (!empty($gb['bekannt']) ? 1 : 0) + (count($p['sport']) > 0 ? 1 : 0)
+            + ($p['schuh'] !== '' ? 1 : 0) + ($p['oben'] !== '' ? 1 : 0) + ($p['hose'] !== '' ? 1 : 0);
+        $gebucht = $this->findRef($contactId, 'profil') !== null;
+        if (!$gebucht && $n >= 6 && $this->profilPunkte() > 0) {
+            $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->profilPunkte(), 'status' => 'frei',
+                'ref' => 'profil', 'text' => 'Profil vervollständigt']);
+            $gebucht = true;
+        }
+        return array_merge($p, ['ausgefuellt' => $n, 'von' => 6, 'verein' => $verein, 'geburtstag' => !empty($gb['bekannt']),
+            'punkte' => $this->profilPunkte(), 'gebucht' => $gebucht, 'werte' => $this->punktspiel->profilWerte()]);
     }
 
     /** Saison 1.7.–30.6.: Startjahr der Saison zu einem Zeitpunkt (z. B. 2026 fuer 2026/27). */
@@ -882,6 +903,7 @@ class PunkteService
             }
         }
         $st = $this->stempel($contactId);
+        $pr = $this->profil($contactId, $tn, $gb);
         try {
             $this->lauf('konto'); // Ersatz fuer den Cron, hoechstens alle 5 Minuten
         } catch (\Throwable $e) {
@@ -942,6 +964,7 @@ class PunkteService
             'newsletterPunkte' => $nl,
             'newsletterWert' => $this->newsletterPunkte(),
             'geburtstag' => $gb,
+            'profil' => $pr,
             'stempelkarte' => $st,
             'abholPunkte' => $this->abholPunkte(),
             'werben' => ['code' => $this->punktspiel->werbeCode($contactId), 'punkte' => $this->werbenPunkte(), 'geworben' => $geworben],

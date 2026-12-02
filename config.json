@@ -386,6 +386,14 @@
             "defaultValue": ""
           }
         },
+        "pkProfil": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Punkte für das vollständige Profil (einmalig: Verein, Geburtsdatum, Sportart, Schuh- und Textilgrößen)",
+          "options": {
+            "defaultValue": "100"
+          }
+        },
         "pkGeburtstag": {
           "type": "text",
           "required": false,

@@ -296,6 +296,22 @@ class PunktspielController extends Controller
     }
 
     /** POST /rest/s39staffel/punktspiel/ueberlassen {punkte}  Punkte an die Mannschaftskasse (0 = alle) */
+    /** POST /rest/s39staffel/punktspiel/profil {sport: "Handball,Laufen", schuh, oben, hose} */
+    public function profil(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $service->profilSpeichern((int)$c->id, (string)$request->get('sport', ''), (string)$request->get('schuh', ''),
+                (string)$request->get('oben', ''), (string)$request->get('hose', ''));
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
     public function ueberlassen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
     {
         try {
