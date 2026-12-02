@@ -531,6 +531,18 @@ class PunktspielService
             'oben' => (string)($p['oben'] ?? ''), 'hose' => (string)($p['hose'] ?? '')];
     }
 
+    /** Profilangaben (Sportarten, Groessen) auf Wunsch loeschen; Verein und Geburtsdatum bleiben. */
+    public function profilLoeschen(int $contactId): array
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return ['fehler' => 'Bitte melde dich zuerst beim Punktspiel an.'];
+        }
+        $s['profil'] = ['sport' => [], 'schuh' => '', 'oben' => '', 'hose' => '', 'geaendert' => date('c'), 'geloescht' => date('c')];
+        $this->save($this->key($contactId), $s);
+        return ['ok' => true];
+    }
+
     /** Profil speichern; nur erlaubte Werte, unbekannte werden verworfen. */
     public function profilSpeichern(int $contactId, string $sport, string $schuh, string $oben, string $hose, string $geb = ''): array
     {
@@ -565,9 +577,20 @@ class PunktspielService
                 $sp[] = $x;
             }
         }
-        $s['profil'] = ['sport' => $sp, 'schuh' => in_array($schuh, $w['schuh'], true) ? $schuh : '',
-            'oben' => in_array($oben, $w['textil'], true) ? $oben : '', 'hose' => in_array($hose, $w['textil'], true) ? $hose : '',
-            'geaendert' => date('c')];
+        // Einmal ausgefuellte Angaben koennen geaendert, aber nicht wieder geleert werden.
+        $alt = is_array($s['profil'] ?? null) ? $s['profil'] : [];
+        $neu = ['sport' => $sp, 'schuh' => in_array($schuh, $w['schuh'], true) ? $schuh : '',
+            'oben' => in_array($oben, $w['textil'], true) ? $oben : '', 'hose' => in_array($hose, $w['textil'], true) ? $hose : ''];
+        if (count($neu['sport']) === 0 && !empty($alt['sport']) && is_array($alt['sport'])) {
+            $neu['sport'] = array_values($alt['sport']);
+        }
+        foreach (['schuh', 'oben', 'hose'] as $f) {
+            if ($neu[$f] === '' && (string)($alt[$f] ?? '') !== '') {
+                $neu[$f] = (string)$alt[$f];
+            }
+        }
+        $neu['geaendert'] = date('c');
+        $s['profil'] = $neu;
         $this->save($this->key($contactId), $s);
         return ['ok' => true];
     }

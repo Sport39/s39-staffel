@@ -11,6 +11,7 @@ use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
  *   verfuegbarkeit alle 15 Min. AvailabilityService::run()   (Modus aus -> tut nichts)
  *   verfuegbarkeitVoll taeglich ab 3 Uhr  AvailabilityService::startFull()
  *   mitgliederpreis alle 15 Min. MemberPriceService::run()   (Modus aus -> tut nichts)
+ *                 danach PunkteService::auffaelligSenden() (Liste auffaelliger Konten, Takt laut pkAuffaelligTakt)
  *   auswertung    alle 6 Std.   PunkteService::auswertungSenden() (Mail an die Buchhaltung, je Monat einmal ab Tag 5)
  * Sperre: laeuft ein Job (juenger als 3 Min.), wird nichts gestartet.
  */
@@ -103,7 +104,12 @@ class TaktService
         $fehler = '';
         try {
             if ($job === 'punkte') {
-                pluginApp(PunkteService::class)->lauf('takt');
+                $ps = pluginApp(PunkteService::class);
+                $ps->lauf('takt');
+                try {
+                    $ps->auffaelligSenden();
+                } catch (\Throwable $e) {
+                }
             } elseif ($job === 'verfuegbarkeit') {
                 pluginApp(AvailabilityService::class)->run();
             } elseif ($job === 'verfuegbarkeitVoll') {
