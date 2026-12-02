@@ -565,9 +565,20 @@ class PunktspielService
                 $sp[] = $x;
             }
         }
-        $s['profil'] = ['sport' => $sp, 'schuh' => in_array($schuh, $w['schuh'], true) ? $schuh : '',
-            'oben' => in_array($oben, $w['textil'], true) ? $oben : '', 'hose' => in_array($hose, $w['textil'], true) ? $hose : '',
-            'geaendert' => date('c')];
+        // Einmal ausgefuellte Angaben koennen geaendert, aber nicht wieder geleert werden.
+        $alt = is_array($s['profil'] ?? null) ? $s['profil'] : [];
+        $neu = ['sport' => $sp, 'schuh' => in_array($schuh, $w['schuh'], true) ? $schuh : '',
+            'oben' => in_array($oben, $w['textil'], true) ? $oben : '', 'hose' => in_array($hose, $w['textil'], true) ? $hose : ''];
+        if (count($neu['sport']) === 0 && !empty($alt['sport']) && is_array($alt['sport'])) {
+            $neu['sport'] = array_values($alt['sport']);
+        }
+        foreach (['schuh', 'oben', 'hose'] as $f) {
+            if ($neu[$f] === '' && (string)($alt[$f] ?? '') !== '') {
+                $neu[$f] = (string)$alt[$f];
+            }
+        }
+        $neu['geaendert'] = date('c');
+        $s['profil'] = $neu;
         $this->save($this->key($contactId), $s);
         return ['ok' => true];
     }
