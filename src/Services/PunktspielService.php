@@ -461,6 +461,35 @@ class PunktspielService
         ];
     }
 
+    /** Name eines Kontakts (Controllcenter). */
+    public function kontaktName(int $contactId): string
+    {
+        $out = '';
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $c = $this->contacts->findContactById($contactId);
+                $out = trim((string)($c->firstName ?? '') . ' ' . (string)($c->lastName ?? ''));
+                if ($out === '') {
+                    $out = (string)($c->email ?? '');
+                }
+            } catch (\Throwable $e) {
+            }
+        });
+        return $out;
+    }
+
+    /** Darf der Kontakt das Controllcenter nutzen? pkVerwalter, im Testmodus auch die Testkontakte. */
+    public function verwalter(int $contactId): bool
+    {
+        if ($contactId <= 0) {
+            return false;
+        }
+        if (in_array($contactId, $this->ints('pkVerwalter', ''), true)) {
+            return true;
+        }
+        return $this->mode() === 'test' && in_array($contactId, $this->ints('psTestContacts', '2450'), true);
+    }
+
     /** Anlagedatum des Kontakts (fuer "nur Neukunden" beim Freunde werben). */
     public function kontaktAngelegt(int $contactId): string
     {

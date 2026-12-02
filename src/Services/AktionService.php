@@ -7,6 +7,7 @@ use Plenty\Modules\Category\Contracts\CategoryRepositoryContract;
 use Plenty\Modules\Item\Item\Contracts\ItemRepositoryContract;
 use Plenty\Modules\Item\Manufacturer\Contracts\ManufacturerRepositoryContract;
 use Plenty\Modules\Item\Variation\Contracts\VariationRepositoryContract;
+use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
 use Plenty\Plugin\ConfigRepository;
 
 /**
@@ -31,10 +32,33 @@ class AktionService
     private $eltern = [];
     private $marken = [];
 
-    public function __construct(ConfigRepository $config, AuthHelper $auth)
+    private $storage;
+
+    public function __construct(ConfigRepository $config, AuthHelper $auth, StorageRepositoryContract $storage)
     {
         $this->config = $config;
         $this->auth = $auth;
+        $this->storage = $storage;
+    }
+
+    /** Aktionen aus dem Controllcenter (punktspiel/verwaltung.json) im Format der Einstellungen. */
+    private function vwAktionen(): array
+    {
+        $out = [];
+        try {
+            if ($this->storage->doesObjectExist('S39Staffel', 'punktspiel/verwaltung.json')) {
+                $d = json_decode((string)$this->storage->getObject('S39Staffel', 'punktspiel/verwaltung.json')->body, true);
+                foreach ((array)($d['aktionen'] ?? []) as $a) {
+                    if (empty($a['aktiv'])) {
+                        continue;
+                    }
+                    $out[] = implode(';', [(string)($a['von'] ?? ''), (string)($a['bis'] ?? ''), (string)($a['faktor'] ?? ''),
+                        (string)($a['gilt'] ?? 'alle'), str_replace(';', ',', (string)($a['titel'] ?? ''))]);
+                }
+            }
+        } catch (\Throwable $e) {
+        }
+        return $out;
     }
 
     private function cfg(string $key)
@@ -62,8 +86,15 @@ class AktionService
             return $this->liste;
         }
         $this->liste = [];
+        $roh = [];
         for ($i = 1; $i <= self::SLOTS; $i++) {
-            $raw = trim((string)$this->cfg('pkAktion' . $i));
+            $roh[] = trim((string)$this->cfg('pkAktion' . $i));
+        }
+        foreach ($this->vwAktionen() as $r) {
+            $roh[] = $r;
+        }
+        foreach ($roh as $ri => $raw) {
+            $i = $ri + 1;
             if ($raw === '') {
                 continue;
             }

@@ -338,6 +338,14 @@
             "defaultValue": "monat"
           }
         },
+        "pkVerwalter": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Controllcenter „Punktspiel verwalten“ – Kontakt-IDs der Sport39-Mitarbeiter (kommagetrennt; im Testmodus zusätzlich die Testkontakte)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "pkPreisSaison": {
           "type": "text",
           "required": false,

@@ -38,6 +38,17 @@ class S39StaffelRouteServiceProvider extends RouteServiceProvider
             $api->post('s39staffel/punktspiel/verein/einloesen', 'PunktspielController@vereinEinloesen');
             $api->post('s39staffel/punktspiel/verein/zurueck', 'PunktspielController@vereinZurueck');
             $api->get('s39staffel/takt', 'TaktController@run');
+            $api->get('s39staffel/punktspiel/verwaltung', 'VerwaltungController@index');
+            $api->post('s39staffel/punktspiel/verwaltung/speichern', 'VerwaltungController@speichern');
+            $api->post('s39staffel/punktspiel/verwaltung/loeschen', 'VerwaltungController@loeschen');
+            $api->post('s39staffel/punktspiel/verwaltung/einstellung', 'VerwaltungController@einstellung');
+            $api->get('s39staffel/punktspiel/verwaltung/kunde', 'VerwaltungController@kunde');
+            $api->post('s39staffel/punktspiel/verwaltung/buchen', 'VerwaltungController@buchen');
+            $api->post('s39staffel/punktspiel/verwaltung/einchecken', 'VerwaltungController@einchecken');
+            $api->get('s39staffel/punktspiel/verwaltung/auffaellig', 'VerwaltungController@auffaellig');
+            $api->post('s39staffel/punktspiel/verwaltung/auffaellig', 'VerwaltungController@auffaellig');
+            $api->get('s39staffel/punktspiel/verwaltung/auswertung', 'VerwaltungController@auswertung');
+            $api->post('s39staffel/punktspiel/einchecken', 'VerwaltungController@selbst');
             $api->post('s39staffel/punktspiel/testbuchung', 'PunktspielController@testbuchung');
             $api->post('s39staffel/punktspiel/einloesen', 'PunktspielController@einloesen');
             $api->post('s39staffel/punktspiel/einloesen/zurueck', 'PunktspielController@zurueck');
