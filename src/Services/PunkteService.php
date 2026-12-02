@@ -402,6 +402,9 @@ class PunkteService
         $n = ($verein ? 1 : 0) + (!empty($gb['bekannt']) ? 1 : 0) + (count($p['sport']) > 0 ? 1 : 0)
             + ($p['schuh'] !== '' ? 1 : 0) + ($p['oben'] !== '' ? 1 : 0) + ($p['hose'] !== '' ? 1 : 0);
         $gebucht = $this->findRef($contactId, 'profil') !== null;
+        if ($gebucht) {
+            $this->profilAuffaellig($contactId, $n);
+        }
         if (!$gebucht && $n >= 6 && $this->profilPunkte() > 0) {
             $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->profilPunkte(), 'status' => 'frei',
                 'ref' => 'profil', 'text' => 'Profil vervollständigt']);
@@ -409,6 +412,114 @@ class PunkteService
         }
         return array_merge($p, ['ausgefuellt' => $n, 'von' => 6, 'verein' => $verein, 'geburtstag' => !empty($gb['bekannt']),
             'punkte' => $this->profilPunkte(), 'gebucht' => $gebucht, 'werte' => $this->punktspiel->profilWerte()]);
+    }
+
+    /* ---------------- Auffaellige Konten ---------------- */
+
+    const AUFF = 'punktspiel/auffaellig.json';
+
+    /**
+     * Profil-Punkte erhalten, Profil danach nicht mehr vollstaendig -> auf die Liste (einmal je Fall).
+     * Wird das Profil wieder vollstaendig, bevor gemeldet wurde, faellt der Eintrag weg.
+     */
+    private function profilAuffaellig(int $contactId, int $n): void
+    {
+        $k = 'profil-' . $contactId;
+        $a = $this->lesen(self::AUFF);
+        $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
+        if ($n < 6 && !isset($f[$k])) {
+            $f[$k] = ['contactId' => $contactId, 'art' => 'profil', 'am' => $this->now(), 'gemeldet' => '',
+                'text' => 'Profil-Punkte (' . $this->profilPunkte() . ') erhalten, Profil danach nicht mehr vollständig (' . $n . ' von 6).'];
+        } elseif ($n >= 6 && isset($f[$k]) && (string)($f[$k]['gemeldet'] ?? '') === '') {
+            unset($f[$k]);
+        } else {
+            return;
+        }
+        $a['faelle'] = $f;
+        $this->schreiben(self::AUFF, $a);
+    }
+
+    /**
+     * Liste auffaelliger Konten per Mail an pkAuffaelligMail.
+     * pkAuffaelligTakt: monat (Vormonat, ab Tag pkAuswertungTag), woche (montags), tag (taeglich), sofort (bei jedem Lauf).
+     */
+    public function auffaelligSenden(bool $erzwingen = false): array
+    {
+        $an = trim((string)$this->cfg('pkAuffaelligMail', 'kontakt@sport39.de'));
+        if ($an === '') {
+            return ['skip' => 'keine Empfaenger-Adresse'];
+        }
+        $tw = trim((string)$this->cfg('pkAuffaelligTakt', 'monat'));
+        $takt = preg_match('/^sofort$/i', $tw) ? 'sofort' : (preg_match('/^tag/i', $tw) ? 'tag' : (preg_match('/^woche/i', $tw) ? 'woche' : 'monat'));
+        $a = $this->lesen(self::AUFF);
+        $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
+        $letzt = (string)($a['letzterVersand'] ?? '');
+        $heute = date('Y-m-d');
+        $bis = '';
+        if (!$erzwingen) {
+            if ($takt === 'sofort') {
+                $bis = '9999';
+            } elseif ($takt === 'tag') {
+                if (substr($letzt, 0, 10) === $heute) {
+                    return ['skip' => 'heute schon gesendet'];
+                }
+                $bis = $heute;
+            } elseif ($takt === 'woche') {
+                if ((int)date('N') !== 1 || substr($letzt, 0, 10) === $heute) {
+                    return ['skip' => 'nur montags, einmal'];
+                }
+                $bis = $heute;
+            } else {
+                $tag = max(1, min(28, (int)$this->cfg('pkAuswertungTag', 5)));
+                if ((int)date('j') < $tag || substr($letzt, 0, 7) === date('Y-m')) {
+                    return ['skip' => 'monatlich ab Tag ' . $tag];
+                }
+                $bis = date('Y-m-01');
+            }
+        } else {
+            $bis = '9999';
+        }
+        $neu = [];
+        foreach ($f as $k => $x) {
+            if ((string)($x['gemeldet'] ?? '') === '' && (string)($x['am'] ?? '') < $bis) {
+                $neu[$k] = $x;
+            }
+        }
+        if (!$erzwingen && $takt !== 'sofort') {
+            $a['letzterVersand'] = $this->now();
+        }
+        if (count($neu) === 0) {
+            if (!$erzwingen && $takt !== 'sofort') {
+                $this->schreiben(self::AUFF, $a);
+            }
+            return ['ok' => true, 'faelle' => 0];
+        }
+        $zeilen = '';
+        foreach ($neu as $x) {
+            $cid = (int)$x['contactId'];
+            $zeilen .= '<tr><td style="padding:6px 10px;border-top:1px solid #ddd">' . date('d.m.Y H:i', strtotime((string)$x['am'])) . '</td>'
+                . '<td style="padding:6px 10px;border-top:1px solid #ddd">Kontakt-ID ' . $cid . '</td>'
+                . '<td style="padding:6px 10px;border-top:1px solid #ddd">' . htmlspecialchars((string)$x['text'], ENT_QUOTES, 'UTF-8') . '</td></tr>';
+        }
+        $html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#151515">'
+            . '<p>Hallo,</p><p>diese Punktspiel-Konten sind aufgefallen. Bitte im Einzelfall prüfen, ob Punkte zurückgebucht werden sollen (Teilnahmebedingungen § 3b, § 8).</p>'
+            . '<table style="border-collapse:collapse;font-size:14px"><tr><th style="text-align:left;padding:6px 10px">Wann</th><th style="text-align:left;padding:6px 10px">Kunde</th><th style="text-align:left;padding:6px 10px">Was</th></tr>'
+            . $zeilen . '</table><p style="color:#5b5f66;font-size:12px">Automatische Meldung aus dem Plugin S39Staffel (Takt: ' . htmlspecialchars($takt, ENT_QUOTES, 'UTF-8') . ').</p></div>';
+        $betreff = 'Punktspiel: ' . count($neu) . (count($neu) === 1 ? ' auffälliges Konto' : ' auffällige Konten');
+        try {
+            /** @var \Plenty\Plugin\Mail\Contracts\MailerContract $mailer */
+            $mailer = pluginApp(\Plenty\Plugin\Mail\Contracts\MailerContract::class);
+            $mailer->sendHtml($html, $an, $betreff);
+        } catch (\Throwable $e) {
+            $this->err('auffaellig.mail', $e);
+            return ['fehler' => 'Mail nicht gesendet'];
+        }
+        foreach (array_keys($neu) as $k) {
+            $f[$k]['gemeldet'] = $this->now();
+        }
+        $a['faelle'] = $f;
+        $this->schreiben(self::AUFF, $a);
+        return ['ok' => true, 'faelle' => count($neu), 'an' => $an];
     }
 
     /** Saison 1.7.–30.6.: Startjahr der Saison zu einem Zeitpunkt (z. B. 2026 fuer 2026/27). */

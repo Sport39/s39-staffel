@@ -322,6 +322,22 @@
             "defaultValue": "2027-01"
           }
         },
+        "pkAuffaelligMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Liste auffaelliger Konten per Mail an (leer = keine Mail)",
+          "options": {
+            "defaultValue": "kontakt@sport39.de"
+          }
+        },
+        "pkAuffaelligTakt": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Liste auffaelliger Konten senden: monat, woche, tag oder sofort",
+          "options": {
+            "defaultValue": "monat"
+          }
+        },
         "pkPreisSaison": {
           "type": "text",
           "required": false,

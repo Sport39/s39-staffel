@@ -531,6 +531,18 @@ class PunktspielService
             'oben' => (string)($p['oben'] ?? ''), 'hose' => (string)($p['hose'] ?? '')];
     }
 
+    /** Profilangaben (Sportarten, Groessen) auf Wunsch loeschen; Verein und Geburtsdatum bleiben. */
+    public function profilLoeschen(int $contactId): array
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return ['fehler' => 'Bitte melde dich zuerst beim Punktspiel an.'];
+        }
+        $s['profil'] = ['sport' => [], 'schuh' => '', 'oben' => '', 'hose' => '', 'geaendert' => date('c'), 'geloescht' => date('c')];
+        $this->save($this->key($contactId), $s);
+        return ['ok' => true];
+    }
+
     /** Profil speichern; nur erlaubte Werte, unbekannte werden verworfen. */
     public function profilSpeichern(int $contactId, string $sport, string $schuh, string $oben, string $hose, string $geb = ''): array
     {

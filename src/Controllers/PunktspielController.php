@@ -304,6 +304,10 @@ class PunktspielController extends Controller
             if (!($c instanceof Contact)) {
                 return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
             }
+            if ((string)$request->get('loeschen', '') === '1') {
+                $r = $service->profilLoeschen((int)$c->id);
+                return $response->json($r, empty($r['fehler']) ? 200 : 422);
+            }
             $r = $service->profilSpeichern((int)$c->id, (string)$request->get('sport', ''), (string)$request->get('schuh', ''),
                 (string)$request->get('oben', ''), (string)$request->get('hose', ''), (string)$request->get('geb', ''));
             return $response->json($r, empty($r['fehler']) ? 200 : 422);
