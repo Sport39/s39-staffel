@@ -866,6 +866,11 @@ class PunkteService
         } else {
             $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'frei', 'orderId' => $parent,
                 'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung zu Einkauf ' . $parent]);
+            try {
+                $this->belohnungAuffaellig($cid, $kauf, (int)$o['id']);
+            } catch (\Throwable $e) {
+                $this->err('belohnung.auffaellig', $e);
+            }
             $va = $this->findRef($cid, 'verein:' . $parent, 'verein');
             if ($va !== null && $va->status === 'frei' && $va->punkte > 0) {
                 $vref = 'verein-erstattung:' . (int)$o['id'];
@@ -877,6 +882,43 @@ class PunkteService
             }
         }
         return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug, 'einloesenZurueck' => $zurueck];
+    }
+
+    /**
+     * Rueckgabe zu einem schon freigeschalteten Einkauf, der fuer eine gebuchte Dauerkarte (Stempelkarte) oder ein
+     * Abzeichen gezaehlt hat: nicht automatisch zurueckbuchen, sondern unter "Auffaellig" melden (Entscheidung im Einzelfall).
+     */
+    private function belohnungAuffaellig(int $cid, PunkteBuchung $kauf, int $gutschriftId): void
+    {
+        $list = $this->buchungen($cid);
+        $netto = $this->netto($kauf, $list);
+        $sa = $this->saison((int)strtotime((string)$kauf->createdAt) ?: time());
+        $was = [];
+        foreach ($list as $b) {
+            $r = (string)$b->ref;
+            if ($b->status === 'storniert' || $b->punkte <= 0) {
+                continue;
+            }
+            if (strpos($r, 'stempel:' . $sa . ':') === 0 && (float)$kauf->betrag >= $this->stempelMin() && $netto < $this->stempelMin()) {
+                $was['Dauerkarte ' . $sa . '/' . substr((string)($sa + 1), 2) . ' (' . $b->punkte . ' Punkte)'] = true;
+            } elseif (strpos($r, 'abzeichen:') === 0 && $netto <= 0 && strtotime((string)$b->createdAt) >= strtotime((string)$kauf->createdAt)) {
+                $was['Abzeichen (' . $b->punkte . ' Punkte)'] = true;
+            }
+        }
+        if (!$was) {
+            return;
+        }
+        $a = $this->lesen(self::AUFF);
+        $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
+        $k = 'rueckgabe-' . $gutschriftId;
+        if (isset($f[$k])) {
+            return;
+        }
+        $f[$k] = ['contactId' => $cid, 'art' => 'rueckgabe', 'am' => $this->now(), 'gemeldet' => '',
+            'text' => 'Rückgabe (Gutschrift ' . $gutschriftId . ') zu Einkauf ' . (int)$kauf->orderId . ', der schon für eine Belohnung gezählt hat: '
+                . implode(', ', array_keys($was)) . '. Bitte prüfen, ob die Punkte abgezogen werden sollen.'];
+        $a['faelle'] = $f;
+        $this->schreiben(self::AUFF, $a);
     }
 
     /**
