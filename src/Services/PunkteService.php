@@ -2374,7 +2374,7 @@ class PunkteService
     /** Geburtstagsmail: aus | newsletter (nur mit bestaetigtem Newsletter) | alle */
     private function geburtstagMail(): string
     {
-        $m = (string)$this->cfg('pkGeburtstagMail', 'aus');
+        $m = (string)$this->cfg('pkGeburtstagMail', 'newsletter');
         return in_array($m, ['newsletter', 'alle'], true) ? $m : 'aus';
     }
 

@@ -695,7 +695,7 @@
           "required": false,
           "label": "Punktspiel: Geburtstagsmail (aus | newsletter = nur mit bestaetigtem Newsletter | alle)",
           "options": {
-            "defaultValue": "aus"
+            "defaultValue": "newsletter"
           }
         },
         "pkFreiTage": {
