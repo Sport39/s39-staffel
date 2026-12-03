@@ -698,6 +698,14 @@
             "defaultValue": "newsletter"
           }
         },
+        "pkZusatzMaxProzent": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Aktions- und Coupon-Punkte je Bestellung hoechstens so viel Prozent des Warenwerts (0 = kein Deckel)",
+          "options": {
+            "defaultValue": "30"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,

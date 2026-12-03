@@ -74,6 +74,8 @@ class PunkteService
     }
 
     private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
+    /** Deckel: Aktions- und Coupon-Punkte einer Bestellung hoechstens so viel Prozent des Warenwerts (100 Punkte = 1 Euro; 0 = kein Deckel). */
+    public function zusatzMaxProzent(): int { return max(0, min(100, (int)$this->cfg('pkZusatzMaxProzent', 30))); }
     /** Punkte je Euro Warenwert (fuer die Anzeige im Shop). */
     public function proEuro(): int { return $this->rate(); }
     private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
@@ -730,6 +732,11 @@ class PunkteService
         } catch (\Throwable $e) {
             $this->err('coupon', $e);
         }
+        $deckel = (int)floor($wert * $this->zusatzMaxProzent());
+        if ($this->zusatzMaxProzent() > 0 && $zusatz['punkte'] > $deckel) {
+            $zusatz['punkte'] = $deckel;
+            $zusatz['titel'][] = 'begrenzt auf ' . $this->zusatzMaxProzent() . ' % des Warenwerts';
+        }
         if ($this->abholPunkte() > 0 && (int)floor((float)($o['referrerId'] ?? 0)) === 1 && $this->istAbholung($o)) {
             $zusatz['punkte'] += $this->abholPunkte();
             $zusatz['titel'][] = 'Abholung im Laden';
@@ -859,6 +866,11 @@ class PunkteService
         } else {
             $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'frei', 'orderId' => $parent,
                 'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung zu Einkauf ' . $parent]);
+            try {
+                $this->belohnungAuffaellig($cid, $kauf, (int)$o['id']);
+            } catch (\Throwable $e) {
+                $this->err('belohnung.auffaellig', $e);
+            }
             $va = $this->findRef($cid, 'verein:' . $parent, 'verein');
             if ($va !== null && $va->status === 'frei' && $va->punkte > 0) {
                 $vref = 'verein-erstattung:' . (int)$o['id'];
@@ -870,6 +882,43 @@ class PunkteService
             }
         }
         return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug, 'einloesenZurueck' => $zurueck];
+    }
+
+    /**
+     * Rueckgabe zu einem schon freigeschalteten Einkauf, der fuer eine gebuchte Dauerkarte (Stempelkarte) oder ein
+     * Abzeichen gezaehlt hat: nicht automatisch zurueckbuchen, sondern unter "Auffaellig" melden (Entscheidung im Einzelfall).
+     */
+    private function belohnungAuffaellig(int $cid, PunkteBuchung $kauf, int $gutschriftId): void
+    {
+        $list = $this->buchungen($cid);
+        $netto = $this->netto($kauf, $list);
+        $sa = $this->saison((int)strtotime((string)$kauf->createdAt) ?: time());
+        $was = [];
+        foreach ($list as $b) {
+            $r = (string)$b->ref;
+            if ($b->status === 'storniert' || $b->punkte <= 0) {
+                continue;
+            }
+            if (strpos($r, 'stempel:' . $sa . ':') === 0 && (float)$kauf->betrag >= $this->stempelMin() && $netto < $this->stempelMin()) {
+                $was['Dauerkarte ' . $sa . '/' . substr((string)($sa + 1), 2) . ' (' . $b->punkte . ' Punkte)'] = true;
+            } elseif (strpos($r, 'abzeichen:') === 0 && $netto <= 0 && strtotime((string)$b->createdAt) >= strtotime((string)$kauf->createdAt)) {
+                $was['Abzeichen (' . $b->punkte . ' Punkte)'] = true;
+            }
+        }
+        if (!$was) {
+            return;
+        }
+        $a = $this->lesen(self::AUFF);
+        $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
+        $k = 'rueckgabe-' . $gutschriftId;
+        if (isset($f[$k])) {
+            return;
+        }
+        $f[$k] = ['contactId' => $cid, 'art' => 'rueckgabe', 'am' => $this->now(), 'gemeldet' => '',
+            'text' => 'Rückgabe (Gutschrift ' . $gutschriftId . ') zu Einkauf ' . (int)$kauf->orderId . ', der schon für eine Belohnung gezählt hat: '
+                . implode(', ', array_keys($was)) . '. Bitte prüfen, ob die Punkte abgezogen werden sollen.'];
+        $a['faelle'] = $f;
+        $this->schreiben(self::AUFF, $a);
     }
 
     /**
@@ -971,8 +1020,16 @@ class PunkteService
             try {
                 /** @var StatusHistoryRepositoryContract $repo */
                 $repo = pluginApp(StatusHistoryRepositoryContract::class);
-                foreach ((array)$repo->getStatusHistoryByOrderId($orderId) as $e) {
+                // Rueckgabe kann Array, Collection oder Seite mit "entries" sein
+                $liste = $this->arr($repo->getStatusHistoryByOrderId($orderId));
+                if (isset($liste['entries']) && is_array($liste['entries'])) {
+                    $liste = $liste['entries'];
+                }
+                foreach ($liste as $e) {
                     $a = $this->arr($e);
+                    if (!isset($a['statusId'])) {
+                        continue;
+                    }
                     $st = (float)($a['statusId'] ?? 0);
                     $z = strtotime((string)($a['createdAt'] ?? ''));
                     if ($st >= 7 && $st < 8 && $z && ($t === 0 || $z < $t)) {
@@ -984,6 +1041,32 @@ class PunkteService
             }
         });
         return $t;
+    }
+
+    /**
+     * Anzeige "frei ab": sobald ein vorgemerkter Einkauf versendet ist, das Datum auf Versand + Frist stellen
+     * (gebucht wird zunaechst Bestelldatum + Frist, weil der Versand noch nicht feststeht).
+     */
+    public function freiAbAktualisieren(int $contactId): int
+    {
+        $n = 0;
+        $now = time();
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'kauf' || $b->status !== 'vorgemerkt' || $b->orderId <= 0 || $b->freiAb === '' || strtotime($b->freiAb) <= $now) {
+                continue;
+            }
+            $versand = $this->versandZeit((int)$b->orderId);
+            if ($versand <= 0) {
+                continue;
+            }
+            $soll = $versand + $this->releaseDays() * 86400;
+            if (abs($soll - strtotime($b->freiAb)) > 43200) {
+                $b->freiAb = date('c', $soll);
+                $this->update($b);
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** Faellige vorgemerkte Buchungen eines Kontakts pruefen. */
@@ -1189,6 +1272,11 @@ class PunkteService
             $this->nachholen($contactId);
             $this->stornoPruefen($contactId);
             $this->freischalten($contactId);
+            try {
+                $this->freiAbAktualisieren($contactId);
+            } catch (\Throwable $e) {
+                $this->err('freiAb', $e);
+            }
             $this->verfall($contactId, $this->buchungen($contactId));
             $this->codesPruefen($contactId, 0);
             $this->schreiben($wk, ['t' => time(), 'nl' => $nl]);
@@ -2361,7 +2449,13 @@ class PunkteService
                 $this->err('lauf.verfall', $e);
             }
         }
-        $out = ['tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
+        $erinnertJetzt = 0;
+        try {
+            $erinnertJetzt = $this->verfallMails();
+        } catch (\Throwable $e) {
+            $this->err('lauf.verfallmail', $e);
+        }
+        $out = ['verfallMails' => $erinnertJetzt, 'tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
             'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck,
             'sweepBis' => $sweepBis, 'nachgebucht' => $nachgebucht];
         try {
@@ -2478,10 +2572,57 @@ class PunkteService
     }
 
     const VERFALL_KEY = 'punktspiel/verfall-erinnert.json';
+    const VERFALL_SCHLANGE = 'punktspiel/verfall-warteschlange.json';
+
+    /**
+     * Verfall-Erinnerungen aus der Warteschlange verschicken: je Lauf hoechstens $max Mails
+     * (ein Aufruf darf nicht zu lange dauern). Bei einem Lauf alle 15 Minuten sind das rund 1.900 am Tag.
+     */
+    public function verfallMails(int $max = 20): int
+    {
+        $schlange = $this->lesen(self::VERFALL_SCHLANGE);
+        if (!$schlange) {
+            return 0;
+        }
+        $erinnert = $this->lesen(self::VERFALL_KEY);
+        $m = $this->verfallMonate();
+        $n = 0;
+        foreach ($schlange as $cid => $x) {
+            if ($n >= $max) {
+                break;
+            }
+            unset($schlange[$cid]);
+            $tag = (string)($x['tag'] ?? '');
+            if ($tag === '' || (string)($erinnert[(string)$cid] ?? '') === $tag || !$this->teilnehmer((int)$cid)) {
+                continue;
+            }
+            $p = $this->freieSumme((int)$cid);
+            if ($p <= 0) {
+                continue;
+            }
+            $grenze = strtotime($tag);
+            $k = $this->punktspiel->kontaktMail((int)$cid);
+            $ok = $this->mailSenden($k['email'], 'Deine ' . $p . ' Punkte verfallen am ' . date('d.m.Y', $grenze),
+                $this->mailRahmen($k['vorname'], '<p>auf deinem Punktspiel-Konto liegen <b>' . $p . ' Punkte</b> (= '
+                    . number_format($p / 100, 2, ',', '.') . ' €).</p><p>Ohne neuen Einkauf verfallen die Punkte am <b>' . date('d.m.Y', $grenze)
+                    . '</b>. Jeder Einkauf mit deinem Punktspiel-Konto, online oder im Laden, verlängert die Frist für alle Punkte um weitere '
+                    . $m . ' Monate.</p><p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
+            // ohne Mailadresse als erledigt merken; schlaegt der Versand fehl, kommt der Eintrag am naechsten Tag wieder in die Schlange
+            if ($ok || $k['email'] === '') {
+                $erinnert[(string)$cid] = $tag;
+            }
+            if ($ok) {
+                $n++;
+            }
+        }
+        $this->schreiben(self::VERFALL_KEY, $erinnert);
+        $this->schreiben(self::VERFALL_SCHLANGE, $schlange);
+        return $n;
+    }
 
     /**
      * Taeglich: Punkte verfallen lassen, deren Frist (pkVerfallMonate nach dem letzten Einkauf) abgelaufen ist,
-     * und 3 Monate vorher einmal per E-Mail erinnern (Teilnahmebedingungen § 6). Hoechstens 25 Mails je Lauf.
+     * und 3 Monate vorher einmal per E-Mail erinnern (Teilnahmebedingungen § 6). Die Mails gehen ueber die Warteschlange raus (verfallMails).
      */
     public function verfallLauf(): array
     {
@@ -2516,7 +2657,7 @@ class PunkteService
             }
         }
         $erinnert = $this->lesen(self::VERFALL_KEY);
-        $geaendert = false;
+        $schlange = [];
         $jetzt = time();
         foreach ($stand as $cid => $p) {
             if ($p <= 0) {
@@ -2539,27 +2680,14 @@ class PunkteService
                 continue;
             }
             $tag = date('Y-m-d', $grenze);
-            if ($jetzt < strtotime('-3 months', $grenze) || (string)($erinnert[(string)$cid] ?? '') === $tag || $out['erinnert'] >= 25) {
+            if ($jetzt < strtotime('-3 months', $grenze) || (string)($erinnert[(string)$cid] ?? '') === $tag) {
                 continue;
             }
-            if (!$this->teilnehmer((int)$cid)) {
-                continue;
-            }
-            $k = $this->punktspiel->kontaktMail((int)$cid);
-            $ok = $this->mailSenden($k['email'], 'Deine ' . $p . ' Punkte verfallen am ' . date('d.m.Y', $grenze),
-                $this->mailRahmen($k['vorname'], '<p>auf deinem Punktspiel-Konto liegen <b>' . $p . ' Punkte</b> (= '
-                    . number_format($p / 100, 2, ',', '.') . ' €).</p><p>Ohne neuen Einkauf verfallen die Punkte am <b>' . date('d.m.Y', $grenze)
-                    . '</b>. Jeder Einkauf mit deinem Punktspiel-Konto, online oder im Laden, verlängert die Frist für alle Punkte um weitere '
-                    . $m . ' Monate.</p><p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
-            if ($ok) {
-                $erinnert[(string)$cid] = $tag;
-                $geaendert = true;
-                $out['erinnert']++;
-            }
+            // in die Warteschlange; verschickt wird in jedem Lauf (alle 15 Minuten) ein Schwung
+            $schlange[(string)$cid] = ['tag' => $tag, 'punkte' => (int)$p];
         }
-        if ($geaendert) {
-            $this->schreiben(self::VERFALL_KEY, $erinnert);
-        }
+        $this->schreiben(self::VERFALL_SCHLANGE, $schlange);
+        $out['erinnerungOffen'] = count($schlange);
         return $out;
     }
 
