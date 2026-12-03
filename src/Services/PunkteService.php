@@ -243,6 +243,10 @@ class PunkteService
         if ($contactId <= 0 || !$this->punktspiel->allowed($contactId)) {
             return [];
         }
+        // nur Privatpersonen: Vereins-, Firmen- und Verbandskonten sammeln keine Punkte
+        if (!$this->punktspiel->privatKontakt($contactId)) {
+            return [];
+        }
         return $this->punktspiel->anmeldung($contactId);
     }
 
@@ -1005,6 +1009,28 @@ class PunkteService
                 $this->update($b);
                 continue;
             }
+            // Auftrag nach der Bestellung geaendert (z. B. Artikel ausverkauft und entfernt): Punkte an den aktuellen Warenwert anpassen
+            if ($o && !empty($o['orderItems']) && (float)$b->betrag > 0 && $b->punkte > 0) {
+                $wertNeu = $this->warenwert($o);
+                $alt = (float)$b->betrag;
+                if ($wertNeu < $alt - 0.99) {
+                    $b->punkte = (int)round($b->punkte * ($wertNeu / $alt));
+                    $b->betrag = $wertNeu;
+                    $b->text = trim($b->text . ' – Auftrag geändert, Warenwert jetzt ' . number_format($wertNeu, 2, ',', '.') . ' €');
+                    $this->update($b);
+                } elseif ($wertNeu > $alt + 0.99) {
+                    $b->punkte += ((int)floor($wertNeu) - (int)floor($alt)) * $this->rate();
+                    $b->betrag = $wertNeu;
+                    $b->text = trim($b->text . ' – Auftrag geändert, Warenwert jetzt ' . number_format($wertNeu, 2, ',', '.') . ' €');
+                    $this->update($b);
+                }
+                if ($b->punkte <= 0) {
+                    $b->status = 'storniert';
+                    $this->update($b);
+                    $n++;
+                    continue;
+                }
+            }
             // Teilnahmebedingungen: 30 Tage nach Versand bzw. Ladenkauf (nicht nach Bestelldatum)
             $versand = $o ? $this->versandZeit((int)$b->orderId) : 0;
             if ($versand > 0 && $versand + $this->releaseDays() * 86400 > $now) {
@@ -1149,7 +1175,8 @@ class PunkteService
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
-            return ['teilnehmer' => false];
+            // Vereinskonto (Ansprechpartner): Mannschaftskasse auch ohne Teilnahme
+            return ['teilnehmer' => false, 'kasse' => $this->kasse($contactId)];
         }
         // Pruefungen (Auftraege nachholen, Storno, Freischalten, Verfall, Codes, Lauf) hoechstens alle 10 Minuten je Kunde
         $wk = 'punktspiel/wartung/' . $contactId . '.json';
@@ -1659,6 +1686,9 @@ class PunkteService
     {
         $out = [];
         $namen = [];
+        if (!$this->vertritt($contactId)) {
+            return $out;
+        }
         foreach ($this->punktspiel->vereine() as $v) {
             $namen[(int)$v['id']] = (string)$v['name'];
         }
@@ -2316,12 +2346,219 @@ class PunkteService
         $sweepVon = (string)($last['sweepBis'] ?? '');
         $sweepBis = $this->now();
         $nachgebucht = $this->neueAuftraegeNachbuchen($sweepVon);
-        $out = ['am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
+        // einmal am Tag: Geburtstagspunkte, Verfall und Verfall-Erinnerung (auch fuer Kunden, die ihr Konto nicht oeffnen)
+        $tagesInfo = (array)($last['tag'] ?? []);
+        if ((string)($tagesInfo['datum'] ?? '') !== date('Y-m-d')) {
+            $tagesInfo = ['datum' => date('Y-m-d')];
+            try {
+                $tagesInfo['geburtstage'] = $this->geburtstagLauf();
+            } catch (\Throwable $e) {
+                $this->err('lauf.geburtstag', $e);
+            }
+            try {
+                $tagesInfo = array_merge($tagesInfo, $this->verfallLauf());
+            } catch (\Throwable $e) {
+                $this->err('lauf.verfall', $e);
+            }
+        }
+        $out = ['tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
             'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck,
             'sweepBis' => $sweepBis, 'nachgebucht' => $nachgebucht];
         try {
             $this->storage->uploadObject(self::PLUGIN, $key, json_encode($out), false);
         } catch (\Throwable $e) {
+        }
+        return $out;
+    }
+
+    /** Geburtstagsmail: aus | newsletter (nur mit bestaetigtem Newsletter) | alle */
+    private function geburtstagMail(): string
+    {
+        $m = (string)$this->cfg('pkGeburtstagMail', 'aus');
+        return in_array($m, ['newsletter', 'alle'], true) ? $m : 'aus';
+    }
+
+    private function mailRahmen(string $vorname, string $inhalt): string
+    {
+        return '<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#151515;max-width:560px">'
+            . '<p>Hallo' . ($vorname !== '' ? ' ' . htmlspecialchars($vorname, ENT_QUOTES, 'UTF-8') : '') . ',</p>' . $inhalt
+            . '<p>Sportliche Grüße<br>dein Sport39-Team</p>'
+            . '<p style="color:#5b5f66;font-size:12px">Sport39 · Halberstädter Straße 21 · 39112 Magdeburg · Diese Mail gehört zu deinem Punktspiel-Konto auf sport39.de.</p></div>';
+    }
+
+    private function mailSenden(string $an, string $betreff, string $html): bool
+    {
+        if ($an === '' || strpos($an, '@') === false) {
+            return false;
+        }
+        try {
+            /** @var \Plenty\Plugin\Mail\Contracts\MailerContract $mailer */
+            $mailer = pluginApp(\Plenty\Plugin\Mail\Contracts\MailerContract::class);
+            $mailer->sendHtml($html, $an, $betreff);
+            return true;
+        } catch (\Throwable $e) {
+            $this->err('mail', $e);
+            return false;
+        }
+    }
+
+    /**
+     * Taeglich: Geburtstagspunkte fuer die Geburtstagskinder von heute und den letzten 2 Tagen buchen
+     * (Kunde muss dafuer sein Konto nicht oeffnen). Optional eine Mail (pkGeburtstagMail).
+     */
+    public function geburtstagLauf(): int
+    {
+        if ($this->geburtstagPunkte() <= 0) {
+            return 0;
+        }
+        $n = 0;
+        $ids = [];
+        for ($i = 0; $i < 3; $i++) {
+            $t = strtotime('-' . $i . ' days');
+            $tage = [date('m-d', $t)];
+            if (date('m-d', $t) === '03-01' && date('L', $t) !== '1') {
+                $tage[] = '02-29';
+            }
+            foreach ($tage as $mt) {
+                foreach ($this->punktspiel->geburtstagsKontakte($mt) as $cid) {
+                    $ids[$cid] = true;
+                }
+            }
+        }
+        foreach (array_keys($ids) as $cid) {
+            $cid = (int)$cid;
+            $ref = 'geburtstag:' . date('Y');
+            if (!$this->teilnehmer($cid) || $this->findRef($cid, $ref) !== null) {
+                continue;
+            }
+            $r = $this->geburtstag($cid, '');
+            if (empty($r['gebucht'])) {
+                continue;
+            }
+            $n++;
+            $modus = $this->geburtstagMail();
+            if ($modus === 'aus') {
+                continue;
+            }
+            $k = $this->punktspiel->kontaktMail($cid);
+            if ($modus === 'newsletter' && !$this->newsletterBestaetigt($k['email'])) {
+                continue;
+            }
+            $this->mailSenden($k['email'], 'Alles Gute zum Geburtstag! ' . $this->geburtstagPunkte() . ' Punkte für dich',
+                $this->mailRahmen($k['vorname'], '<p>alles Gute zum Geburtstag! Wir haben dir <b>' . $this->geburtstagPunkte()
+                    . ' Punkte</b> auf dein Punktspiel-Konto gebucht.</p><p>Dein Punktestand: <b>' . $this->freieSumme($cid)
+                    . ' Punkte</b>. <a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
+        }
+        return $n;
+    }
+
+    /** Hat die E-Mail-Adresse einen per Double-Opt-in bestaetigten Newsletter-Empfaenger? */
+    private function newsletterBestaetigt(string $email): bool
+    {
+        $email = trim($email);
+        if ($email === '') {
+            return false;
+        }
+        $ok = false;
+        $this->auth->processUnguarded(function () use ($email, &$ok) {
+            try {
+                $repo = pluginApp(NewsletterRepositoryContract::class);
+                foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
+                    $a = $this->arr($r);
+                    $t = (string)($a['confirmedTimestamp'] ?? '');
+                    if ($t !== '' && strpos($t, '0000') !== 0 && strtotime($t) > 0) {
+                        $ok = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->err('newsletter.pruefen', $e);
+            }
+        });
+        return $ok;
+    }
+
+    const VERFALL_KEY = 'punktspiel/verfall-erinnert.json';
+
+    /**
+     * Taeglich: Punkte verfallen lassen, deren Frist (pkVerfallMonate nach dem letzten Einkauf) abgelaufen ist,
+     * und 3 Monate vorher einmal per E-Mail erinnern (Teilnahmebedingungen § 6). Hoechstens 25 Mails je Lauf.
+     */
+    public function verfallLauf(): array
+    {
+        $m = $this->verfallMonate();
+        $out = ['verfallen' => 0, 'erinnert' => 0];
+        if ($m <= 0) {
+            return $out;
+        }
+        try {
+            $alle = (array)$this->db->query(PunkteBuchung::class)->where('konto', '=', 'kunde')->get();
+        } catch (\Throwable $e) {
+            $this->err('verfall.lauf', $e);
+            return $out;
+        }
+        $letzter = [];
+        $start = [];
+        $stand = [];
+        foreach ($alle as $b) {
+            if (!($b instanceof PunkteBuchung)) {
+                continue;
+            }
+            $cid = (int)$b->contactId;
+            $t = (int)strtotime((string)$b->createdAt);
+            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+                $letzter[$cid] = max($letzter[$cid] ?? 0, $t);
+            }
+            if ($t > 0 && (!isset($start[$cid]) || $t < $start[$cid])) {
+                $start[$cid] = $t;
+            }
+            if ($b->status === 'frei') {
+                $stand[$cid] = ($stand[$cid] ?? 0) + (int)$b->punkte;
+            }
+        }
+        $erinnert = $this->lesen(self::VERFALL_KEY);
+        $geaendert = false;
+        $jetzt = time();
+        foreach ($stand as $cid => $p) {
+            if ($p <= 0) {
+                continue;
+            }
+            $last = $letzter[$cid] ?? ($start[$cid] ?? 0);
+            if ($last <= 0) {
+                continue;
+            }
+            $grenze = strtotime('+' . $m . ' months', $last);
+            if ($jetzt >= $grenze) {
+                if (!$this->teilnehmer((int)$cid)) {
+                    continue;
+                }
+                $vorher = $this->freieSumme((int)$cid);
+                $this->verfall((int)$cid, $this->buchungen((int)$cid));
+                if ($this->freieSumme((int)$cid) < $vorher) {
+                    $out['verfallen']++;
+                }
+                continue;
+            }
+            $tag = date('Y-m-d', $grenze);
+            if ($jetzt < strtotime('-3 months', $grenze) || (string)($erinnert[(string)$cid] ?? '') === $tag || $out['erinnert'] >= 25) {
+                continue;
+            }
+            if (!$this->teilnehmer((int)$cid)) {
+                continue;
+            }
+            $k = $this->punktspiel->kontaktMail((int)$cid);
+            $ok = $this->mailSenden($k['email'], 'Deine ' . $p . ' Punkte verfallen am ' . date('d.m.Y', $grenze),
+                $this->mailRahmen($k['vorname'], '<p>auf deinem Punktspiel-Konto liegen <b>' . $p . ' Punkte</b> (= '
+                    . number_format($p / 100, 2, ',', '.') . ' €).</p><p>Ohne neuen Einkauf verfallen die Punkte am <b>' . date('d.m.Y', $grenze)
+                    . '</b>. Jeder Einkauf mit deinem Punktspiel-Konto, online oder im Laden, verlängert die Frist für alle Punkte um weitere '
+                    . $m . ' Monate.</p><p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
+            if ($ok) {
+                $erinnert[(string)$cid] = $tag;
+                $geaendert = true;
+                $out['erinnert']++;
+            }
+        }
+        if ($geaendert) {
+            $this->schreiben(self::VERFALL_KEY, $erinnert);
         }
         return $out;
     }
@@ -3212,7 +3449,9 @@ class PunkteService
                 $auff[] = (string)$x['text'];
             }
         }
+        $klasse = $this->punktspiel->kontaktKlasse($contactId);
         return ['id' => $contactId, 'name' => $this->punktspiel->kontaktName($contactId), 'teilnehmer' => (bool)$tn, 'verein' => $vname,
+            'klasse' => $klasse, 'privat' => $this->punktspiel->privatKontakt($contactId), 'angemeldet' => !empty($this->punktspiel->anmeldung($contactId)),
             'seit' => (string)($tn['seit'] ?? ''), 'punkte' => $frei, 'vorgemerkt' => $vor, 'verlauf' => $verlauf, 'auffaellig' => $auff, 'coupons' => $this->couponsKunde($contactId)];
     }
 

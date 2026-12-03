@@ -674,6 +674,30 @@
             "defaultValue": "20"
           }
         },
+        "pkPrivatKlassen": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kundenklassen, die als Privatperson gelten und Punkte sammeln (0 = ohne Klasse)",
+          "options": {
+            "defaultValue": "0,1,5"
+          }
+        },
+        "pkVereinWechselTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Partnerverein fruehestens nach so vielen Tagen wieder wechselbar (182 = einmal pro Halbjahr, 0 = unbegrenzt)",
+          "options": {
+            "defaultValue": "182"
+          }
+        },
+        "pkGeburtstagMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Geburtstagsmail (aus | newsletter = nur mit bestaetigtem Newsletter | alle)",
+          "options": {
+            "defaultValue": "aus"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,

@@ -19,14 +19,17 @@ use S39Staffel\Services\PunkteService;
  */
 class PunktspielController extends Controller
 {
-    public function vereine(Request $request, Response $response, PunktspielService $service)
+    public function vereine(Request $request, Response $response, PunktspielService $service, ContactRepositoryContract $contacts)
     {
         try {
-            if ((string)$request->get('roh', '') === '1') {
+            // Neuaufbau und Diagnose nur fuer Verwalter (sonst von aussen beliebig oft ausloesbar)
+            $c = $contacts->getContact();
+            $darf = ($c instanceof Contact) && $service->verwalter((int)$c->id);
+            if ($darf && (string)$request->get('roh', '') === '1') {
                 $list = $service->vereineRoh();
                 return $response->json(['count' => count($list), 'vereine' => $list]);
             }
-            $list = $service->vereine((string)$request->get('neu', '') === '1');
+            $list = $service->vereine($darf && (string)$request->get('neu', '') === '1');
             return $response->json(['count' => count($list), 'vereine' => $list]);
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
@@ -91,10 +94,11 @@ class PunktspielController extends Controller
             if ((string)$request->get('kurz', '') === '1') {
                 // Nur Teilnahme und Punkte je Euro (Artikelseite, Teamshop): ohne Pruefungen, schnell
                 return $response->json(['angemeldetImShop' => true, 'teilnehmer' => !empty($punkte->teilnehmer((int)$c->id)),
-                    'proEuro' => $punkte->proEuro()]);
+                    'proEuro' => $punkte->proEuro(), 'privat' => pluginApp(PunktspielService::class)->privatKlasse((int)$c->classId)]);
             }
             $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
-            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name],
+            return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name,
+                'privat' => pluginApp(PunktspielService::class)->privatKlasse((int)$c->classId)],
                 $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1')));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
@@ -111,7 +115,13 @@ class PunktspielController extends Controller
             }
             $st = array_merge(['angemeldetImShop' => true], $service->status((int)$c->id, (int)$c->classId));
             $kt = null;
-            if (!empty($st['angemeldet'])) {
+            if (empty($st['angemeldet']) || empty($st['privat'])) {
+                // Vereinskonto (Ansprechpartner): Mannschaftskasse auch ohne Teilnahme
+                $kasse = $punkte->kasse((int)$c->id);
+                if ($kasse) {
+                    $kt = ['angemeldetImShop' => true, 'teilnehmer' => false, 'kasse' => $kasse];
+                }
+            } elseif (!empty($st['angemeldet'])) {
                 $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
                 $kt = array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name],
                     $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1'));
