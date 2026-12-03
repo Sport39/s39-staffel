@@ -2132,13 +2132,68 @@ class PunkteService
         foreach (array_keys($codesFaellig) as $cid) {
             $zurueck += $this->codesPruefen((int)$cid, 0);
         }
+        // Sicherheitsnetz: neue Auftraege seit dem letzten Lauf nachbuchen (z. B. Kassenauftraege, die beim Ereignis
+        // "Auftrag angelegt" noch keine Positionen hatten). Doppelbuchungen verhindert die Referenz kauf:/erstattung:.
+        $sweepVon = (string)($last['sweepBis'] ?? '');
+        $sweepBis = $this->now();
+        $nachgebucht = $this->neueAuftraegeNachbuchen($sweepVon);
         $out = ['am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
-            'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck];
+            'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck,
+            'sweepBis' => $sweepBis, 'nachgebucht' => $nachgebucht];
         try {
             $this->storage->uploadObject(self::PLUGIN, $key, json_encode($out), false);
         } catch (\Throwable $e) {
         }
         return $out;
+    }
+
+    /**
+     * Auftraege und Gutschriften, die seit $von angelegt wurden, nachbuchen (mit 15 Minuten Ueberlappung,
+     * hoechstens 2 Tage zurueck). Gebucht wird nur, was onOrderCreated ohnehin buchen wuerde.
+     */
+    private function neueAuftraegeNachbuchen(string $von): int
+    {
+        $start = $von !== '' ? strtotime($von) - 900 : time() - 7200;
+        if ($start < time() - 2 * 86400) {
+            $start = time() - 2 * 86400;
+        }
+        $ids = [];
+        $this->auth->processUnguarded(function () use ($start, &$ids) {
+            try {
+                $this->orders->setFilters(['createdAtFrom' => date('c', $start)]);
+                $seite = 1;
+                while ($seite <= 5) {
+                    $res = $this->orders->searchOrders($seite, 100, []);
+                    $data = $this->arr($res->getResult());
+                    $liste = $data['entries'] ?? $data;
+                    foreach ($liste as $o) {
+                        $o = $this->arr($o);
+                        $typ = (int)($o['typeId'] ?? 0);
+                        if (isset($o['id']) && in_array($typ, [1, 4], true)) {
+                            $ids[(int)$o['id']] = $typ;
+                        }
+                    }
+                    if (count($liste) < 100) {
+                        break;
+                    }
+                    $seite++;
+                }
+            } catch (\Throwable $e) {
+                $this->err('nachbuchen.suche', $e);
+            }
+        });
+        $n = 0;
+        foreach (array_keys($ids) as $id) {
+            try {
+                $r = $this->onOrderCreated((int)$id);
+                if (!empty($r['ok'])) {
+                    $n++;
+                }
+            } catch (\Throwable $e) {
+                $this->err('nachbuchen.' . $id, $e);
+            }
+        }
+        return $n;
     }
 
     /**

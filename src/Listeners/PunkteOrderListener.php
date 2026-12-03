@@ -18,9 +18,8 @@ class PunkteOrderListener
             /** @var PunkteService $service */
             $service = pluginApp(PunkteService::class);
             $res = $service->onOrderCreated((int)$order->id);
-            if (!empty($res['ok'])) {
-                $this->getLogger('S39Staffel')->info('S39Staffel::log.punkte', array_merge(['orderId' => (int)$order->id], $res));
-            }
+            // Immer protokollieren, auch Gruende fuer "nicht gebucht" (z. B. Kassenauftraege)
+            $this->getLogger('S39Staffel')->info('S39Staffel::log.punkte', array_merge(['orderId' => (int)$order->id], $res));
             // Ersatz fuer den Cron (Plugin-Crons starten in Set 37 nicht): Lauf bei jedem Auftrag, hoechstens alle 5 Minuten
             try {
                 $service->lauf('auftrag');
