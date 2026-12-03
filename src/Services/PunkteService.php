@@ -2407,7 +2407,13 @@ class PunkteService
                 $this->err('lauf.verfall', $e);
             }
         }
-        $out = ['tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
+        $erinnertJetzt = 0;
+        try {
+            $erinnertJetzt = $this->verfallMails();
+        } catch (\Throwable $e) {
+            $this->err('lauf.verfallmail', $e);
+        }
+        $out = ['verfallMails' => $erinnertJetzt, 'tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
             'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck,
             'sweepBis' => $sweepBis, 'nachgebucht' => $nachgebucht];
         try {
@@ -2524,10 +2530,57 @@ class PunkteService
     }
 
     const VERFALL_KEY = 'punktspiel/verfall-erinnert.json';
+    const VERFALL_SCHLANGE = 'punktspiel/verfall-warteschlange.json';
+
+    /**
+     * Verfall-Erinnerungen aus der Warteschlange verschicken: je Lauf hoechstens $max Mails
+     * (ein Aufruf darf nicht zu lange dauern). Bei einem Lauf alle 15 Minuten sind das rund 1.900 am Tag.
+     */
+    public function verfallMails(int $max = 20): int
+    {
+        $schlange = $this->lesen(self::VERFALL_SCHLANGE);
+        if (!$schlange) {
+            return 0;
+        }
+        $erinnert = $this->lesen(self::VERFALL_KEY);
+        $m = $this->verfallMonate();
+        $n = 0;
+        foreach ($schlange as $cid => $x) {
+            if ($n >= $max) {
+                break;
+            }
+            unset($schlange[$cid]);
+            $tag = (string)($x['tag'] ?? '');
+            if ($tag === '' || (string)($erinnert[(string)$cid] ?? '') === $tag || !$this->teilnehmer((int)$cid)) {
+                continue;
+            }
+            $p = $this->freieSumme((int)$cid);
+            if ($p <= 0) {
+                continue;
+            }
+            $grenze = strtotime($tag);
+            $k = $this->punktspiel->kontaktMail((int)$cid);
+            $ok = $this->mailSenden($k['email'], 'Deine ' . $p . ' Punkte verfallen am ' . date('d.m.Y', $grenze),
+                $this->mailRahmen($k['vorname'], '<p>auf deinem Punktspiel-Konto liegen <b>' . $p . ' Punkte</b> (= '
+                    . number_format($p / 100, 2, ',', '.') . ' €).</p><p>Ohne neuen Einkauf verfallen die Punkte am <b>' . date('d.m.Y', $grenze)
+                    . '</b>. Jeder Einkauf mit deinem Punktspiel-Konto, online oder im Laden, verlängert die Frist für alle Punkte um weitere '
+                    . $m . ' Monate.</p><p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
+            // ohne Mailadresse als erledigt merken; schlaegt der Versand fehl, kommt der Eintrag am naechsten Tag wieder in die Schlange
+            if ($ok || $k['email'] === '') {
+                $erinnert[(string)$cid] = $tag;
+            }
+            if ($ok) {
+                $n++;
+            }
+        }
+        $this->schreiben(self::VERFALL_KEY, $erinnert);
+        $this->schreiben(self::VERFALL_SCHLANGE, $schlange);
+        return $n;
+    }
 
     /**
      * Taeglich: Punkte verfallen lassen, deren Frist (pkVerfallMonate nach dem letzten Einkauf) abgelaufen ist,
-     * und 3 Monate vorher einmal per E-Mail erinnern (Teilnahmebedingungen § 6). Hoechstens 25 Mails je Lauf.
+     * und 3 Monate vorher einmal per E-Mail erinnern (Teilnahmebedingungen § 6). Die Mails gehen ueber die Warteschlange raus (verfallMails).
      */
     public function verfallLauf(): array
     {
@@ -2562,7 +2615,7 @@ class PunkteService
             }
         }
         $erinnert = $this->lesen(self::VERFALL_KEY);
-        $geaendert = false;
+        $schlange = [];
         $jetzt = time();
         foreach ($stand as $cid => $p) {
             if ($p <= 0) {
@@ -2585,27 +2638,14 @@ class PunkteService
                 continue;
             }
             $tag = date('Y-m-d', $grenze);
-            if ($jetzt < strtotime('-3 months', $grenze) || (string)($erinnert[(string)$cid] ?? '') === $tag || $out['erinnert'] >= 25) {
+            if ($jetzt < strtotime('-3 months', $grenze) || (string)($erinnert[(string)$cid] ?? '') === $tag) {
                 continue;
             }
-            if (!$this->teilnehmer((int)$cid)) {
-                continue;
-            }
-            $k = $this->punktspiel->kontaktMail((int)$cid);
-            $ok = $this->mailSenden($k['email'], 'Deine ' . $p . ' Punkte verfallen am ' . date('d.m.Y', $grenze),
-                $this->mailRahmen($k['vorname'], '<p>auf deinem Punktspiel-Konto liegen <b>' . $p . ' Punkte</b> (= '
-                    . number_format($p / 100, 2, ',', '.') . ' €).</p><p>Ohne neuen Einkauf verfallen die Punkte am <b>' . date('d.m.Y', $grenze)
-                    . '</b>. Jeder Einkauf mit deinem Punktspiel-Konto, online oder im Laden, verlängert die Frist für alle Punkte um weitere '
-                    . $m . ' Monate.</p><p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>'));
-            if ($ok) {
-                $erinnert[(string)$cid] = $tag;
-                $geaendert = true;
-                $out['erinnert']++;
-            }
+            // in die Warteschlange; verschickt wird in jedem Lauf (alle 15 Minuten) ein Schwung
+            $schlange[(string)$cid] = ['tag' => $tag, 'punkte' => (int)$p];
         }
-        if ($geaendert) {
-            $this->schreiben(self::VERFALL_KEY, $erinnert);
-        }
+        $this->schreiben(self::VERFALL_SCHLANGE, $schlange);
+        $out['erinnerungOffen'] = count($schlange);
         return $out;
     }
 
