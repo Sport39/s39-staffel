@@ -153,7 +153,8 @@ class PunktspielController extends Controller
                     }
                 }
             }
-            return $response->json(['aktionen' => $liste, 'je' => (object)$je]);
+            // keine: gerade gar keine Aktion aktiv -> der Shop fragt dann eine Weile nicht mehr je Artikel nach
+            return $response->json(['aktionen' => $liste, 'je' => (object)$je, 'keine' => !$aktiv]);
         } catch (\Throwable $e) {
             return $response->json(['aktionen' => [], 'je' => (object)[], 'error' => $e->getMessage()]);
         }
