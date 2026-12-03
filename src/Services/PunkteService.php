@@ -1056,7 +1056,8 @@ class PunkteService
                 $frei += $b->punkte;
             } elseif ($b->status === 'vorgemerkt') {
                 $vor += $b->punkte;
-                if ($naechste === '' || $b->freiAb < $naechste) {
+                // nur Buchungen mit Punkten (z. B. nicht ein durch Retoure auf 0 gesetzter Kauf)
+                if ($b->punkte > 0 && $b->freiAb !== '' && ($naechste === '' || $b->freiAb < $naechste)) {
                     $naechste = $b->freiAb;
                 }
             }
