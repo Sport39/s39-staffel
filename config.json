@@ -698,6 +698,22 @@
             "defaultValue": "newsletter"
           }
         },
+        "pkCouponMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Coupon-Mail bei Coupons mit Haken 'Mail dazu senden' (aus | newsletter = nur mit bestaetigtem Newsletter)",
+          "options": {
+            "defaultValue": "newsletter"
+          }
+        },
+        "pkZielMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Mail 'Sammelziel erreicht' an alle, die mitgesammelt haben (aus | newsletter = nur mit bestaetigtem Newsletter | alle)",
+          "options": {
+            "defaultValue": "newsletter"
+          }
+        },
         "pkZusatzMaxProzent": {
           "type": "text",
           "required": false,

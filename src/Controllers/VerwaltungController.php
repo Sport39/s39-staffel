@@ -127,7 +127,7 @@ class VerwaltungController extends Controller
             return $response->json(['ok' => true, 'modus' => $ps->mode(), 'heute' => date('Y-m-d'),
                 'ziele' => $ziele, 'preise' => (array)($vw['preise'] ?? []), 'abzeichen' => (array)($vw['abzeichen'] ?? []),
                 'veranstaltungen' => $ver, 'aktionen' => (array)($vw['aktionen'] ?? []),
-                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(),
+                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(),
                 'auffaelligTakt' => (string)($vw['auffaelligTakt'] ?? ''), 'monatsmail' => !empty($vw['monatsmail']),
                 'uebersicht' => $pk->uebersicht(), 'vereine' => $vereine]);
         } catch (\Throwable $e) {
@@ -254,6 +254,7 @@ class VerwaltungController extends Controller
                 $e = array_merge($e, ['art' => $art, 'titel' => $titel, 'wert' => $wert, 'gilt' => $gilt, 'von' => $vonD, 'bis' => $bisD,
                     'ab' => max(0, round((float)str_replace(',', '.', (string)$request->get('ab', '0')), 2)),
                     'text' => $this->txt($request, 'text', 160), 'bild' => $this->txt($request, 'bild', 400),
+                    'mail' => (string)$request->get('mail', '0') === '1',
                     'code' => $art === 'rabatt' ? strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', $this->txt($request, 'code', 40))) : '']);
             }
             if ($pos >= 0) {

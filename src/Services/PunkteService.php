@@ -1426,13 +1426,13 @@ class PunkteService
             }
         }
         if ($treffer) {
-            return ['titel' => (string)$treffer['titel'], 'punkte' => (int)$treffer['punkte'], 'euro' => (float)($treffer['euro'] ?? 0),
-                'bis' => (string)($treffer['bis'] ?? '')];
+            return ['id' => (string)($treffer['id'] ?? ''), 'titel' => (string)$treffer['titel'], 'punkte' => (int)$treffer['punkte'],
+                'euro' => (float)($treffer['euro'] ?? 0), 'bis' => (string)($treffer['bis'] ?? '')];
         }
         foreach (explode('|', (string)$this->cfg('pkVereinZiele', '')) as $z) {
             $t = explode(';', $z);
             if (count($t) >= 3 && (int)trim($t[0]) === $vereinId && (int)trim($t[2]) > 0) {
-                return ['titel' => trim($t[1]), 'punkte' => (int)trim($t[2])];
+                return ['id' => 'cfg' . $vereinId . '-' . (int)trim($t[2]), 'titel' => trim($t[1]), 'punkte' => (int)trim($t[2])];
             }
         }
         return [];
@@ -1505,6 +1505,10 @@ class PunkteService
         $ziel = $this->ziel($vereinId);
         if ($ziel) {
             $ziel['prozent'] = (int)min(100, floor(max(0, $st['punkte']) * 100 / max(1, (int)$ziel['punkte'])));
+            // einmal erreicht bleibt erreicht (auch wenn der Verein die Punkte danach einloest)
+            $erreicht = (string)(((array)($this->lesen(self::MAIL_STAND)['ziel'] ?? []))[(string)$ziel['id']]['am'] ?? '');
+            $ziel['erreicht'] = $erreicht !== '' ? substr($erreicht, 0, 10) : ($ziel['prozent'] >= 100 ? date('Y-m-d') : '');
+            unset($ziel['id']);
         }
         $r = ['aktiv' => true, 'id' => $vereinId, 'name' => $name, 'punkte' => (int)$st['punkte'],
             'sammler' => (int)$st['sammler'], 'platzMonat' => $aus ? 0 : $pm, 'platzSaison' => $aus ? 0 : $ps,
@@ -2455,7 +2459,14 @@ class PunkteService
         } catch (\Throwable $e) {
             $this->err('lauf.verfallmail', $e);
         }
-        $out = ['verfallMails' => $erinnertJetzt, 'tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
+        $mailInfo = [];
+        try {
+            $mailInfo = $this->mailsPlanen();
+            $mailInfo['gesendet'] = $this->mailSchlange();
+        } catch (\Throwable $e) {
+            $this->err('lauf.mails', $e);
+        }
+        $out = ['mails' => $mailInfo, 'verfallMails' => $erinnertJetzt, 'tag' => $tagesInfo, 'am' => $this->now(), 'quelle' => $quelle, 'letzterCron' => $quelle === 'cron' ? $this->now() : (string)($last['letzterCron'] ?? ''),
             'kontakte' => count($contacts), 'freigeschaltet' => $n, 'codesGeprueft' => $zurueck,
             'sweepBis' => $sweepBis, 'nachgebucht' => $nachgebucht];
         try {
@@ -2569,6 +2580,228 @@ class PunkteService
             }
         });
         return $ok;
+    }
+
+    const MAIL_SCHLANGE = 'punktspiel/mail-warteschlange.json';
+    const MAIL_STAND = 'punktspiel/mail-stand.json';
+
+    /** Coupon-Mail: aus | newsletter (nur mit bestaetigtem Newsletter). Werbung, deshalb gibt es hier kein "alle". */
+    private function couponMail(): string
+    {
+        return (string)$this->cfg('pkCouponMail', 'newsletter') === 'newsletter' ? 'newsletter' : 'aus';
+    }
+
+    /** Mail "Sammelziel erreicht": aus | newsletter | alle (alle = jeder, der mitgesammelt hat). */
+    private function zielMail(): string
+    {
+        $m = (string)$this->cfg('pkZielMail', 'newsletter');
+        return in_array($m, ['newsletter', 'alle'], true) ? $m : 'aus';
+    }
+
+    /** Stand der Coupon- und Sammelziel-Mails fuers Controllcenter. */
+    public function mailStand(): array
+    {
+        return $this->lesen(self::MAIL_STAND);
+    }
+
+    /** Kontakt-IDs aller Kunden mit Punktekonto. */
+    private function alleKonten(): array
+    {
+        $ids = [];
+        try {
+            foreach ((array)$this->db->query(PunkteBuchung::class)->where('konto', '=', 'kunde')->get() as $b) {
+                if ($b instanceof PunkteBuchung && (int)$b->contactId > 0) {
+                    $ids[(int)$b->contactId] = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            $this->err('mail.konten', $e);
+        }
+        return array_keys($ids);
+    }
+
+    /** Vereins-IDs, auf die ein Coupon begrenzt ist ("verein:476,512"), sonst []. */
+    private function couponVereine(array $c): array
+    {
+        $out = [];
+        if (preg_match('/^verein\s*:\s*(.+)$/i', trim((string)($c['gilt'] ?? '')), $m)) {
+            foreach (explode(',', $m[1]) as $v) {
+                if ((int)trim($v) > 0) {
+                    $out[] = (int)trim($v);
+                }
+            }
+        }
+        return $out;
+    }
+
+    /**
+     * In jedem Lauf: neue Mails in die Warteschlange legen.
+     * - Coupon mit Haken "Mail dazu senden", sobald er laeuft (einmal je Coupon)
+     * - Sammelziel eines Vereins erreicht (einmal je Ziel) an alle, die in die Mannschaftskasse gesammelt haben
+     */
+    public function mailsPlanen(): array
+    {
+        $stand = $this->lesen(self::MAIL_STAND);
+        $stand['coupon'] = (array)($stand['coupon'] ?? []);
+        $stand['ziel'] = (array)($stand['ziel'] ?? []);
+        $neu = [];
+        $info = ['coupons' => 0, 'ziele' => 0];
+        $tag = date('Y-m-d');
+        $konten = null;
+        foreach ($this->couponListe() as $c) {
+            $id = (string)($c['id'] ?? '');
+            if ($id === '' || empty($c['mail']) || isset($stand['coupon'][$id]) || !$this->couponLaeuft($c, $tag)) {
+                continue;
+            }
+            $n = 0;
+            if ($this->couponMail() !== 'aus') {
+                $konten = $konten === null ? $this->alleKonten() : $konten;
+                foreach ($konten as $cid) {
+                    $neu[] = ['t' => 'c', 'id' => $id, 'cid' => (int)$cid];
+                    $n++;
+                }
+            }
+            $stand['coupon'][$id] = ['am' => $this->now(), 'geplant' => $n, 'gesendet' => 0, 'modus' => $this->couponMail()];
+            $info['coupons']++;
+        }
+        $vereine = [];
+        foreach ((array)($this->vw()['ziele'] ?? []) as $z) {
+            $vereine[(int)($z['vereinId'] ?? 0)] = true;
+        }
+        foreach (explode('|', (string)$this->cfg('pkVereinZiele', '')) as $z) {
+            $vereine[(int)trim(explode(';', $z)[0])] = true;
+        }
+        foreach (array_keys($vereine) as $vid) {
+            $vid = (int)$vid;
+            $z = $vid > 0 ? $this->ziel($vid) : [];
+            $zid = (string)($z['id'] ?? '');
+            if (!$z || $zid === '' || isset($stand['ziel'][$zid])) {
+                continue;
+            }
+            $list = $this->vereinsbuchungen($vid);
+            $st = $this->vereinStand($vid, $list);
+            if ((int)$st['punkte'] < (int)$z['punkte']) {
+                continue;
+            }
+            $n = 0;
+            if ($this->zielMail() !== 'aus') {
+                $sammler = [];
+                foreach ($list as $b) {
+                    if ($b->status === 'frei' && $b->punkte > 0 && (int)$b->contactId > 0) {
+                        $sammler[(int)$b->contactId] = true;
+                    }
+                }
+                foreach (array_keys($sammler) as $cid) {
+                    $neu[] = ['t' => 'z', 'id' => $zid, 'cid' => (int)$cid, 'vid' => $vid, 'titel' => (string)$z['titel'], 'punkte' => (int)$z['punkte']];
+                    $n++;
+                }
+            }
+            $stand['ziel'][$zid] = ['am' => $this->now(), 'vereinId' => $vid, 'titel' => (string)$z['titel'], 'geplant' => $n, 'gesendet' => 0,
+                'modus' => $this->zielMail()];
+            $this->vereinCacheLeeren($vid);
+            $info['ziele']++;
+        }
+        if ($info['coupons'] || $info['ziele']) {
+            $this->schreiben(self::MAIL_STAND, $stand);
+            if ($neu) {
+                $this->schreiben(self::MAIL_SCHLANGE, array_merge(array_values($this->lesen(self::MAIL_SCHLANGE)), $neu));
+            }
+        }
+        return $info;
+    }
+
+    /**
+     * Coupon- und Sammelziel-Mails aus der Warteschlange verschicken: je Lauf hoechstens $max Mails
+     * und hoechstens 80 gepruefte Eintraege (ein Aufruf darf nicht zu lange dauern).
+     */
+    public function mailSchlange(int $max = 20): int
+    {
+        $schlange = array_values($this->lesen(self::MAIL_SCHLANGE));
+        if (!$schlange) {
+            return 0;
+        }
+        $stand = $this->lesen(self::MAIL_STAND);
+        $coupons = [];
+        foreach ($this->couponListe() as $c) {
+            $coupons[(string)($c['id'] ?? '')] = $c;
+        }
+        $tag = date('Y-m-d');
+        $n = 0;
+        $geprueft = 0;
+        while ($schlange && $n < $max && $geprueft < 80) {
+            $x = (array)array_shift($schlange);
+            $geprueft++;
+            $cid = (int)($x['cid'] ?? 0);
+            $id = (string)($x['id'] ?? '');
+            $tn = $this->teilnehmer($cid);
+            if (!$tn) {
+                continue;
+            }
+            $typ = (string)($x['t'] ?? '');
+            $modus = $typ === 'c' ? $this->couponMail() : $this->zielMail();
+            if ($modus === 'aus') {
+                continue;
+            }
+            if ($typ === 'c') {
+                $c = $coupons[$id] ?? null;
+                if (!$c || !$this->couponLaeuft($c, $tag)) {
+                    continue;
+                }
+                $nur = $this->couponVereine($c);
+                if ($nur && !in_array((int)($tn['vereinId'] ?? 0), $nur, true)) {
+                    continue;
+                }
+            } elseif ($typ !== 'z' || (int)($tn['vereinId'] ?? 0) !== (int)($x['vid'] ?? 0)) {
+                continue;
+            }
+            $k = $this->punktspiel->kontaktMail($cid);
+            if ($k['email'] === '' || ($modus === 'newsletter' && !$this->newsletterBestaetigt($k['email']))) {
+                continue;
+            }
+            $konto = '<p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>';
+            if ($typ === 'c') {
+                $titel = (string)($c['titel'] ?? '');
+                $text = trim((string)($c['text'] ?? ''));
+                $bis = (string)($c['bis'] ?? '');
+                $ok = $this->mailSenden($k['email'], 'Neuer Coupon für dich: ' . $titel,
+                    $this->mailRahmen($k['vorname'], '<p>in deinem Punktspiel-Konto liegt ein neuer Coupon für dich:</p><p><b>'
+                        . htmlspecialchars($titel, ENT_QUOTES, 'UTF-8') . '</b>' . ($text !== '' ? '<br>' . htmlspecialchars($text, ENT_QUOTES, 'UTF-8') : '')
+                        . '</p><p>Aktiviere ihn vor deinem Einkauf in deinem Konto' . ($bis !== '' ? ' – er gilt bis zum <b>' . date('d.m.Y', strtotime($bis)) . '</b>' : '')
+                        . '.</p>' . $konto . '<p style="color:#5b5f66;font-size:12px">Du bekommst diese Mail, weil du den Sport39-Newsletter abonniert hast. '
+                        . 'Mit der Abmeldung vom Newsletter endet auch diese Benachrichtigung.</p>'));
+                $bereich = 'coupon';
+            } else {
+                $name = (string)($tn['vereinName'] ?? 'dein Verein');
+                $p = (int)($x['punkte'] ?? 0);
+                $ok = $this->mailSenden($k['email'], 'Geschafft: ' . $name . ' hat das Sammelziel erreicht',
+                    $this->mailRahmen($k['vorname'], '<p>ihr habt es geschafft: Die Mannschaftskasse von <b>' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8')
+                        . '</b> hat das Sammelziel <b>„' . htmlspecialchars((string)($x['titel'] ?? ''), ENT_QUOTES, 'UTF-8') . '“</b> erreicht'
+                        . ($p > 0 ? ' – ' . number_format($p, 0, ',', '.') . ' Punkte (= ' . number_format($p / 100, 2, ',', '.') . ' €)' : '')
+                        . '.</p><p>Danke, dass du mitgesammelt hast! Dein Verein kann die Punkte jetzt bei Sport39 einlösen.</p>' . $konto));
+                $bereich = 'ziel';
+            }
+            if ($ok) {
+                $n++;
+                if (isset($stand[$bereich][$id])) {
+                    $stand[$bereich][$id]['gesendet'] = (int)($stand[$bereich][$id]['gesendet'] ?? 0) + 1;
+                }
+            }
+        }
+        foreach (['coupon', 'ziel'] as $bereich) {
+            foreach ((array)($stand[$bereich] ?? []) as $id => $e) {
+                $stand[$bereich][$id]['offen'] = 0;
+            }
+        }
+        foreach ($schlange as $x) {
+            $bereich = (string)($x['t'] ?? '') === 'c' ? 'coupon' : 'ziel';
+            $id = (string)($x['id'] ?? '');
+            if (isset($stand[$bereich][$id])) {
+                $stand[$bereich][$id]['offen']++;
+            }
+        }
+        $this->schreiben(self::MAIL_SCHLANGE, $schlange);
+        $this->schreiben(self::MAIL_STAND, $stand);
+        return $n;
     }
 
     const VERFALL_KEY = 'punktspiel/verfall-erinnert.json';
