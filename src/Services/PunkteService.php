@@ -74,6 +74,8 @@ class PunkteService
     }
 
     private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
+    /** Deckel: Aktions- und Coupon-Punkte einer Bestellung hoechstens so viel Prozent des Warenwerts (100 Punkte = 1 Euro; 0 = kein Deckel). */
+    public function zusatzMaxProzent(): int { return max(0, min(100, (int)$this->cfg('pkZusatzMaxProzent', 30))); }
     /** Punkte je Euro Warenwert (fuer die Anzeige im Shop). */
     public function proEuro(): int { return $this->rate(); }
     private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
@@ -729,6 +731,11 @@ class PunkteService
             }
         } catch (\Throwable $e) {
             $this->err('coupon', $e);
+        }
+        $deckel = (int)floor($wert * $this->zusatzMaxProzent());
+        if ($this->zusatzMaxProzent() > 0 && $zusatz['punkte'] > $deckel) {
+            $zusatz['punkte'] = $deckel;
+            $zusatz['titel'][] = 'begrenzt auf ' . $this->zusatzMaxProzent() . ' % des Warenwerts';
         }
         if ($this->abholPunkte() > 0 && (int)floor((float)($o['referrerId'] ?? 0)) === 1 && $this->istAbholung($o)) {
             $zusatz['punkte'] += $this->abholPunkte();

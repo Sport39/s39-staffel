@@ -306,8 +306,9 @@ class AktionService
     public function fuer(int $vid, int $vereinId = 0, int $zeit = 0, ?array $aktiv = null): array
     {
         $aktiv = $aktiv ?? $this->aktiv($zeit);
-        $out = ['faktor' => 1.0, 'plus' => 0, 'titel' => []];
-        foreach ($aktiv as $a) {
+        // plus: Extrapunkte gelten je Bestellung einmal (nicht je Stueck); pl = [Schluessel der Aktion, Punkte]
+        $out = ['faktor' => 1.0, 'plus' => 0, 'titel' => [], 'pl' => []];
+        foreach ($aktiv as $i => $a) {
             if (!$this->passt($a, $vid, $vereinId)) {
                 continue;
             }
@@ -315,6 +316,9 @@ class AktionService
                 $out['faktor'] = $a['faktor'];
             }
             $out['plus'] += $a['plus'];
+            if ($a['plus'] > 0) {
+                $out['pl'][] = [$i . '|' . (string)$a['titel'], (int)$a['plus']];
+            }
             $out['titel'][] = $a['titel'];
         }
         return $out;
@@ -333,6 +337,7 @@ class AktionService
         }
         $p = 0;
         $titel = [];
+        $einmal = [];
         foreach ($posten as $po) {
             $vid = (int)($po['vid'] ?? 0);
             if ($vid <= 0) {
@@ -344,11 +349,14 @@ class AktionService
             }
             $basis = (int)floor(max(0.0, (float)$po['wert'])) * $rate;
             $p += (int)floor($basis * ($f['faktor'] - 1));
-            $p += $f['plus'] * max(0, (int)round((float)$po['menge']));
+            foreach ($f['pl'] as $x) {
+                $einmal[(string)$x[0]] = (int)$x[1]; // je Aktion und Bestellung einmal
+            }
             foreach ($f['titel'] as $t) {
                 $titel[$t] = true;
             }
         }
+        $p += array_sum($einmal);
         return ['punkte' => max(0, $p), 'titel' => array_keys($titel)];
     }
     /**
