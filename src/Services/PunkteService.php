@@ -971,8 +971,16 @@ class PunkteService
             try {
                 /** @var StatusHistoryRepositoryContract $repo */
                 $repo = pluginApp(StatusHistoryRepositoryContract::class);
-                foreach ((array)$repo->getStatusHistoryByOrderId($orderId) as $e) {
+                // Rueckgabe kann Array, Collection oder Seite mit "entries" sein
+                $liste = $this->arr($repo->getStatusHistoryByOrderId($orderId));
+                if (isset($liste['entries']) && is_array($liste['entries'])) {
+                    $liste = $liste['entries'];
+                }
+                foreach ($liste as $e) {
                     $a = $this->arr($e);
+                    if (!isset($a['statusId'])) {
+                        continue;
+                    }
                     $st = (float)($a['statusId'] ?? 0);
                     $z = strtotime((string)($a['createdAt'] ?? ''));
                     if ($st >= 7 && $st < 8 && $z && ($t === 0 || $z < $t)) {
@@ -984,6 +992,32 @@ class PunkteService
             }
         });
         return $t;
+    }
+
+    /**
+     * Anzeige "frei ab": sobald ein vorgemerkter Einkauf versendet ist, das Datum auf Versand + Frist stellen
+     * (gebucht wird zunaechst Bestelldatum + Frist, weil der Versand noch nicht feststeht).
+     */
+    public function freiAbAktualisieren(int $contactId): int
+    {
+        $n = 0;
+        $now = time();
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art !== 'kauf' || $b->status !== 'vorgemerkt' || $b->orderId <= 0 || $b->freiAb === '' || strtotime($b->freiAb) <= $now) {
+                continue;
+            }
+            $versand = $this->versandZeit((int)$b->orderId);
+            if ($versand <= 0) {
+                continue;
+            }
+            $soll = $versand + $this->releaseDays() * 86400;
+            if (abs($soll - strtotime($b->freiAb)) > 43200) {
+                $b->freiAb = date('c', $soll);
+                $this->update($b);
+                $n++;
+            }
+        }
+        return $n;
     }
 
     /** Faellige vorgemerkte Buchungen eines Kontakts pruefen. */
@@ -1189,6 +1223,11 @@ class PunkteService
             $this->nachholen($contactId);
             $this->stornoPruefen($contactId);
             $this->freischalten($contactId);
+            try {
+                $this->freiAbAktualisieren($contactId);
+            } catch (\Throwable $e) {
+                $this->err('freiAb', $e);
+            }
             $this->verfall($contactId, $this->buchungen($contactId));
             $this->codesPruefen($contactId, 0);
             $this->schreiben($wk, ['t' => time(), 'nl' => $nl]);

@@ -39,6 +39,19 @@ class VerwaltungController extends Controller
         return $ps->verwalter((int)$c->id) ? (int)$c->id : 0;
     }
 
+    /** Schutz vor Tippfehlern: Faktor hoechstens x10, Extrapunkte hoechstens +5000. '' = in Ordnung. */
+    private function zuHoch(string $f): string
+    {
+        $f = str_replace(',', '.', $f);
+        if (preg_match('/^x([0-9.]+)$/i', $f, $m) && ((float)$m[1] > 10 || (float)$m[1] < 1)) {
+            return 'Der Faktor muss zwischen x1 und x10 liegen.';
+        }
+        if (preg_match('/^\+([0-9]+)$/', $f, $m) && (int)$m[1] > 5000) {
+            return 'Höchstens +5000 Extrapunkte.';
+        }
+        return '';
+    }
+
     private function nein(Response $response)
     {
         return $response->json(['fehler' => 'Kein Zugriff. Bitte mit einem freigeschalteten Mitarbeiterkonto anmelden.'], 403);
@@ -209,6 +222,9 @@ class VerwaltungController extends Controller
                 if ($vonD === '' || !preg_match('/^(x[0-9]+([.,][0-9]+)?|\+[0-9]{1,5})$/i', $f)) {
                     return $response->json(['fehler' => 'Bitte Startdatum und Faktor (z. B. x2 oder +300) angeben.'], 400);
                 }
+                if ($fehler = $this->zuHoch($f)) {
+                    return $response->json(['fehler' => $fehler], 400);
+                }
                 if (!preg_match('/^(alle|(kat|marke|art|var|verein)\s*:\s*.+)$/i', $gilt)) {
                     return $response->json(['fehler' => '„Gilt für“: alle, kat:12,34, marke:Asics, art:123, var:456 oder verein:476.'], 400);
                 }
@@ -225,6 +241,9 @@ class VerwaltungController extends Controller
                 }
                 if ($art === 'punkte' && !preg_match('/^(x[0-9]+([.,][0-9]+)?|\+[0-9]{1,5})$/i', $wert)) {
                     return $response->json(['fehler' => 'Punkte-Coupon: Wert z. B. x2 oder +500.'], 400);
+                }
+                if ($art === 'punkte' && ($fehler = $this->zuHoch($wert))) {
+                    return $response->json(['fehler' => $fehler], 400);
                 }
                 if ($art === 'rabatt' && !preg_match('/^[0-9]{1,3}([.,][0-9]{1,2})?(%|€)$/u', $wert)) {
                     return $response->json(['fehler' => 'Rabatt-Coupon: Wert z. B. 10% oder 10€.'], 400);
