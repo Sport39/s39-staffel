@@ -73,6 +73,8 @@ class PunkteService
     }
 
     private function rate(): int { return max(0, (int)$this->cfg('pkProEuro', 2)); }
+    /** Punkte je Euro Warenwert (fuer die Anzeige im Shop). */
+    public function proEuro(): int { return $this->rate(); }
     private function welcome(): int { return max(0, (int)$this->cfg('pkWillkommen', 200)); }
     private function newsletterPunkte(): int { return max(0, (int)$this->cfg('pkNewsletter', 200)); }
     private function abholPunkte(): int { return max(0, (int)$this->cfg('pkAbholPunkte', 50)); }
