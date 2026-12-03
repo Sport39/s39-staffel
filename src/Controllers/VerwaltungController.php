@@ -28,7 +28,7 @@ use S39Staffel\Services\PunkteService;
  */
 class VerwaltungController extends Controller
 {
-    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen'];
+    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen', 'coupons'];
 
     private function ich(ContactRepositoryContract $contacts, PunktspielService $ps): int
     {
@@ -57,7 +57,7 @@ class VerwaltungController extends Controller
 
     private function neueId(string $bereich, array $liste): string
     {
-        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k'];
+        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k', 'coupons' => 'c'];
         return ($p[$bereich] ?? 'x') . date('ymdHis') . count($liste);
     }
 
@@ -114,6 +114,7 @@ class VerwaltungController extends Controller
             return $response->json(['ok' => true, 'modus' => $ps->mode(), 'heute' => date('Y-m-d'),
                 'ziele' => $ziele, 'preise' => (array)($vw['preise'] ?? []), 'abzeichen' => (array)($vw['abzeichen'] ?? []),
                 'veranstaltungen' => $ver, 'aktionen' => (array)($vw['aktionen'] ?? []),
+                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(),
                 'auffaelligTakt' => (string)($vw['auffaelligTakt'] ?? ''), 'monatsmail' => !empty($vw['monatsmail']),
                 'uebersicht' => $pk->uebersicht(), 'vereine' => $vereine]);
         } catch (\Throwable $e) {
@@ -206,6 +207,29 @@ class VerwaltungController extends Controller
                     return $response->json(['fehler' => '„Gilt für“: alle, kat:12,34, marke:Asics, art:123, var:456 oder verein:476.'], 400);
                 }
                 $e = array_merge($e, ['von' => $vonD, 'bis' => $bisD, 'faktor' => $f, 'gilt' => $gilt, 'titel' => $this->txt($request, 'titel', 80)]);
+            } elseif ($bereich === 'coupons') {
+                $art = (string)$request->get('art', 'punkte') === 'rabatt' ? 'rabatt' : 'punkte';
+                $titel = $this->txt($request, 'titel', 80);
+                $vonD = $this->datum((string)$request->get('vonDatum', ''));
+                $bisD = $this->datum((string)$request->get('bisDatum', ''));
+                $wert = str_replace(' ', '', $this->txt($request, 'wert', 12));
+                $gilt = $this->txt($request, 'gilt', 300) ?: 'alle';
+                if ($titel === '' || $vonD === '' || $bisD === '') {
+                    return $response->json(['fehler' => 'Bitte Name, Start- und Enddatum angeben.'], 400);
+                }
+                if ($art === 'punkte' && !preg_match('/^(x[0-9]+([.,][0-9]+)?|\+[0-9]{1,5})$/i', $wert)) {
+                    return $response->json(['fehler' => 'Punkte-Coupon: Wert z. B. x2 oder +500.'], 400);
+                }
+                if ($art === 'rabatt' && !preg_match('/^[0-9]{1,3}([.,][0-9]{1,2})?(%|€)$/u', $wert)) {
+                    return $response->json(['fehler' => 'Rabatt-Coupon: Wert z. B. 10% oder 10€.'], 400);
+                }
+                if (!preg_match('/^(alle|(kat|marke|art|var|verein)\s*:\s*.+)$/i', $gilt)) {
+                    return $response->json(['fehler' => '„Gilt für“: alle, kat:12,34, marke:Asics, art:123, var:456 oder verein:476.'], 400);
+                }
+                $e = array_merge($e, ['art' => $art, 'titel' => $titel, 'wert' => $wert, 'gilt' => $gilt, 'von' => $vonD, 'bis' => $bisD,
+                    'ab' => max(0, round((float)str_replace(',', '.', (string)$request->get('ab', '0')), 2)),
+                    'text' => $this->txt($request, 'text', 160), 'bild' => $this->txt($request, 'bild', 400),
+                    'code' => $art === 'rabatt' ? strtoupper(preg_replace('/[^A-Za-z0-9-]/', '', $this->txt($request, 'code', 40))) : '']);
             }
             if ($pos >= 0) {
                 $liste[$pos] = $e;
@@ -312,6 +336,25 @@ class VerwaltungController extends Controller
             }
             $id = $this->kid((string)$request->get('id', ''));
             $out = $pk->verwaltungBuchen($id, (int)$request->get('punkte', 0), $this->txt($request, 'grund', 160), $ich);
+            return $response->json($out, empty($out['ok']) ? 400 : 200);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST verwaltung/coupon {kunde, id, zurueck}  Rabatt-Coupon im Laden eingeloest */
+    public function coupon(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $ps, PunkteService $pk)
+    {
+        try {
+            $ich = $this->ich($contacts, $ps);
+            if (!$ich) {
+                return $this->nein($response);
+            }
+            $kid = $this->kid((string)$request->get('kunde', ''));
+            if ($kid <= 0) {
+                return $response->json(['fehler' => 'Bitte Kundennummer eingeben.'], 400);
+            }
+            $out = $pk->couponLaden($kid, $this->txt($request, 'id', 40), (string)$request->get('zurueck', '0') === '1', (string)$ich);
             return $response->json($out, empty($out['ok']) ? 400 : 200);
         } catch (\Throwable $e) {
             return $response->json(['fehler' => $e->getMessage()], 500);

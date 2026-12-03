@@ -679,6 +679,15 @@ class PunkteService
         } catch (\Throwable $e) {
             $this->err('aktion', $e);
         }
+        try {
+            $cp = $this->couponPunkte($cid, $orderId, $this->posten($o, $wert), (int)($tn['vereinId'] ?? 0), strtotime($created));
+            if ($cp['punkte'] > 0) {
+                $zusatz['punkte'] += $cp['punkte'];
+                $zusatz['titel'] = array_merge($zusatz['titel'], $cp['titel']);
+            }
+        } catch (\Throwable $e) {
+            $this->err('coupon', $e);
+        }
         if ($this->abholPunkte() > 0 && (int)floor((float)($o['referrerId'] ?? 0)) === 1 && $this->istAbholung($o)) {
             $zusatz['punkte'] += $this->abholPunkte();
             $zusatz['titel'][] = 'Abholung im Laden';
@@ -1105,6 +1114,7 @@ class PunkteService
             'verein' => $this->vereinInfo($contactId, $tn, $verein),
             'kasse' => $this->kasse($contactId),
             'abzeichen' => $abz,
+            'coupons' => $this->couponsFuer($contactId),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
@@ -2652,6 +2662,184 @@ class PunkteService
         return ['ok' => true, 'monat' => $monat, 'an' => $an, 'anhang' => $mitAnhang, 'verpflichtung' => $a['verpflichtung']];
     }
 
+    /* ---------------- Coupons ---------------- */
+
+    const COUPON_ZAEHLER = 'punktspiel/coupon-zaehler.json';
+
+    private function couponKey(int $contactId): string
+    {
+        return 'punktspiel/coupons/' . $contactId . '.json';
+    }
+
+    /** Alle angelegten Coupons aus dem Controllcenter. */
+    public function couponListe(): array
+    {
+        return (array)($this->vw()['coupons'] ?? []);
+    }
+
+    /** Coupon laeuft am Tag (Y-m-d) und ist aktiv geschaltet. */
+    private function couponLaeuft(array $c, string $tag): bool
+    {
+        if (empty($c['aktiv'])) {
+            return false;
+        }
+        if ((string)($c['von'] ?? '') !== '' && $tag < (string)$c['von']) {
+            return false;
+        }
+        if ((string)($c['bis'] ?? '') !== '' && $tag > (string)$c['bis']) {
+            return false;
+        }
+        return true;
+    }
+
+    /** Zaehler je Coupon (aktiviert/eingeloest) fuer das Controllcenter. */
+    public function couponZaehler(): array
+    {
+        return $this->lesen(self::COUPON_ZAEHLER);
+    }
+
+    private function couponZaehlen(string $id, string $feld, int $plus): void
+    {
+        $z = $this->lesen(self::COUPON_ZAEHLER);
+        $z[$id] = (array)($z[$id] ?? []);
+        $z[$id][$feld] = max(0, (int)($z[$id][$feld] ?? 0) + $plus);
+        $this->schreiben(self::COUPON_ZAEHLER, $z);
+    }
+
+    /** Coupons fuers Kundenkonto: laufende Coupons mit Status aktiviert/eingeloest. */
+    public function couponsFuer(int $contactId): array
+    {
+        $meine = $this->lesen($this->couponKey($contactId));
+        $tag = date('Y-m-d');
+        $out = [];
+        foreach ($this->couponListe() as $c) {
+            $id = (string)($c['id'] ?? '');
+            $m = (array)($meine[$id] ?? []);
+            if (!$this->couponLaeuft($c, $tag) && empty($m)) {
+                continue;
+            }
+            if (!$this->couponLaeuft($c, $tag) && empty($m['eingeloest'])) {
+                continue;
+            }
+            $out[] = ['id' => $id, 'art' => (string)($c['art'] ?? 'punkte'), 'wert' => (string)($c['wert'] ?? ''), 'titel' => (string)($c['titel'] ?? ''),
+                'text' => (string)($c['text'] ?? ''), 'bild' => (string)($c['bild'] ?? ''), 'ab' => (float)($c['ab'] ?? 0), 'bis' => (string)($c['bis'] ?? ''),
+                'code' => !empty($m['aktiviert']) ? (string)($c['code'] ?? '') : '',
+                'aktiviert' => !empty($m['aktiviert']), 'eingeloest' => (string)($m['eingeloest'] ?? '')];
+        }
+        return $out;
+    }
+
+    /** Kunde aktiviert einen Coupon. */
+    public function couponAktivieren(int $contactId, string $id): array
+    {
+        if (!$this->teilnehmer($contactId)) {
+            return ['fehler' => 'Bitte melde dich zuerst beim Punktspiel an.'];
+        }
+        $c = null;
+        foreach ($this->couponListe() as $x) {
+            if ((string)($x['id'] ?? '') === $id) {
+                $c = $x;
+            }
+        }
+        if (!$c || !$this->couponLaeuft($c, date('Y-m-d'))) {
+            return ['fehler' => 'Diesen Coupon gibt es nicht mehr.'];
+        }
+        $meine = $this->lesen($this->couponKey($contactId));
+        if (empty($meine[$id]['aktiviert'])) {
+            $meine[$id] = ['aktiviert' => $this->now(), 'eingeloest' => ''];
+            $this->schreiben($this->couponKey($contactId), $meine);
+            $this->couponZaehlen($id, 'aktiviert', 1);
+        }
+        return ['ok' => true, 'coupons' => $this->couponsFuer($contactId)];
+    }
+
+    /**
+     * Mitarbeiter: Rabatt-Coupon im Laden als eingeloest markieren (oder zuruecksetzen).
+     */
+    public function couponLaden(int $contactId, string $id, bool $zurueck, string $mitarbeiter): array
+    {
+        $meine = $this->lesen($this->couponKey($contactId));
+        if (empty($meine[$id]['aktiviert'])) {
+            return ['fehler' => 'Der Kunde hat diesen Coupon nicht aktiviert.'];
+        }
+        $war = (string)($meine[$id]['eingeloest'] ?? '');
+        if ($zurueck) {
+            $meine[$id]['eingeloest'] = '';
+            if ($war !== '') {
+                $this->couponZaehlen($id, 'eingeloest', -1);
+            }
+        } else {
+            if ($war !== '') {
+                return ['fehler' => 'Der Coupon wurde schon eingelöst (' . $war . ').'];
+            }
+            $meine[$id]['eingeloest'] = 'Laden ' . date('d.m.Y') . ' (' . $mitarbeiter . ')';
+            $this->couponZaehlen($id, 'eingeloest', 1);
+        }
+        $this->schreiben($this->couponKey($contactId), $meine);
+        return ['ok' => true, 'coupons' => $this->couponsFuer($contactId)];
+    }
+
+    /**
+     * Punkte-Coupons fuer einen Auftrag: aktivierte, noch nicht eingeloeste Punkte-Coupons,
+     * die zum Bestellzeitpunkt laufen und deren Mindestwert die passenden Posten erreichen.
+     * Markiert sie als eingeloest. Rueckgabe ['punkte' => int, 'titel' => [..]]
+     */
+    private function couponPunkte(int $contactId, int $orderId, array $posten, int $vereinId, int $zeit): array
+    {
+        $out = ['punkte' => 0, 'titel' => []];
+        $meine = $this->lesen($this->couponKey($contactId));
+        if (!$meine) {
+            return $out;
+        }
+        $tag = date('Y-m-d', $zeit);
+        $as = pluginApp(AktionService::class);
+        $geaendert = false;
+        foreach ($this->couponListe() as $c) {
+            $id = (string)($c['id'] ?? '');
+            if ((string)($c['art'] ?? '') !== 'punkte' || empty($meine[$id]['aktiviert']) || (string)($meine[$id]['eingeloest'] ?? '') !== '') {
+                continue;
+            }
+            if (!$this->couponLaeuft($c, $tag) || strtotime((string)$meine[$id]['aktiviert']) > $zeit + 60) {
+                continue;
+            }
+            $r = $as->regel((string)($c['von'] ?? ''), (string)($c['bis'] ?? ''), (string)($c['wert'] ?? ''), (string)($c['gilt'] ?? 'alle'), (string)($c['titel'] ?? ''));
+            $wert = $as->wertFuer($r, $posten, $vereinId);
+            if ($wert <= 0 || $wert < (float)($c['ab'] ?? 0)) {
+                continue;
+            }
+            $p = (int)floor((int)floor($wert) * $this->rate() * max(0.0, $r['faktor'] - 1)) + (int)$r['plus'];
+            if ($p <= 0) {
+                continue;
+            }
+            $out['punkte'] += $p;
+            $out['titel'][] = 'Coupon ' . (string)($c['titel'] ?? '');
+            $meine[$id]['eingeloest'] = 'Auftrag ' . $orderId;
+            $this->couponZaehlen($id, 'eingeloest', 1);
+            $geaendert = true;
+        }
+        if ($geaendert) {
+            $this->schreiben($this->couponKey($contactId), $meine);
+        }
+        return $out;
+    }
+
+    /** Coupons eines Kunden fuer den Reiter Kunden im Controllcenter. */
+    public function couponsKunde(int $contactId): array
+    {
+        $meine = $this->lesen($this->couponKey($contactId));
+        $out = [];
+        foreach ($this->couponListe() as $c) {
+            $id = (string)($c['id'] ?? '');
+            if (empty($meine[$id]['aktiviert'])) {
+                continue;
+            }
+            $out[] = ['id' => $id, 'art' => (string)($c['art'] ?? ''), 'wert' => (string)($c['wert'] ?? ''), 'titel' => (string)($c['titel'] ?? ''),
+                'gilt' => (string)($c['gilt'] ?? ''), 'ab' => (float)($c['ab'] ?? 0), 'bis' => (string)($c['bis'] ?? ''),
+                'laeuft' => $this->couponLaeuft($c, date('Y-m-d')), 'eingeloest' => (string)($meine[$id]['eingeloest'] ?? '')];
+        }
+        return $out;
+    }
+
     /* ---------------- Verwaltung (Controllcenter) ---------------- */
 
     const VW = 'punktspiel/verwaltung.json';
@@ -2850,7 +3038,7 @@ class PunkteService
             }
         }
         return ['id' => $contactId, 'name' => $this->punktspiel->kontaktName($contactId), 'teilnehmer' => (bool)$tn, 'verein' => $vname,
-            'seit' => (string)($tn['seit'] ?? ''), 'punkte' => $frei, 'vorgemerkt' => $vor, 'verlauf' => $verlauf, 'auffaellig' => $auff];
+            'seit' => (string)($tn['seit'] ?? ''), 'punkte' => $frei, 'vorgemerkt' => $vor, 'verlauf' => $verlauf, 'auffaellig' => $auff, 'coupons' => $this->couponsKunde($contactId)];
     }
 
     /** Liste auffaelliger Konten fuer das Controllcenter. */

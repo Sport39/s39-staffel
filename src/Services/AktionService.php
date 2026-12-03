@@ -351,4 +351,45 @@ class AktionService
         }
         return ['punkte' => max(0, $p), 'titel' => array_keys($titel)];
     }
+    /**
+     * Eine einzelne Regel (z. B. ein Coupon) wie eine Aktion lesen.
+     * Rueckgabe wie alle()[i] oder [] bei ungueltiger Angabe.
+     */
+    public function regel(string $von, string $bis, string $faktor, string $gilt, string $titel): array
+    {
+        $teile = [trim($von), trim($bis), trim($faktor), trim($gilt) === '' ? 'alle' : trim($gilt), trim($titel)];
+        $f = str_replace(',', '.', $teile[2]);
+        $fa = 1.0;
+        $plus = 0;
+        if (preg_match('/^x\s*([0-9.]+)$/i', $f, $m)) {
+            $fa = max(1.0, (float)$m[1]);
+        } elseif (preg_match('/^\+\s*([0-9]+)$/', $f, $m)) {
+            $plus = (int)$m[1];
+        }
+        $typ = 'alle';
+        $werte = [];
+        if (preg_match('/^(kat|marke|art|var|verein)\s*:\s*(.+)$/i', $teile[3], $m)) {
+            $typ = $this->typ($m[1]);
+            foreach (explode(',', $m[2]) as $w) {
+                $w = $typ === 'marke' ? $this->norm($w) : trim($w);
+                if ($w !== '') {
+                    $werte[] = $typ === 'marke' ? $w : (int)$w;
+                }
+            }
+        }
+        return ['von' => $teile[0], 'bis' => $teile[1], 'faktor' => $fa, 'plus' => $plus, 'typ' => $typ, 'werte' => $werte, 'titel' => $teile[4]];
+    }
+
+    /** Warenwert der Posten, fuer die eine Regel gilt. */
+    public function wertFuer(array $regel, array $posten, int $vereinId): float
+    {
+        $w = 0.0;
+        foreach ($posten as $po) {
+            $vid = (int)($po['vid'] ?? 0);
+            if ($vid > 0 && $this->passt($regel, $vid, $vereinId)) {
+                $w += max(0.0, (float)($po['wert'] ?? 0));
+            }
+        }
+        return $w;
+    }
 }

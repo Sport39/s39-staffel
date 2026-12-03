@@ -338,6 +338,21 @@ class PunktspielController extends Controller
         }
     }
 
+    /** POST punktspiel/coupon {id}  Kunde aktiviert einen Coupon */
+    public function coupon(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $r = $punkte->couponAktivieren((int)$c->id, substr((string)$request->get('id', ''), 0, 40));
+            return $response->json($r, empty($r['fehler']) ? 200 : 422);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
     public function ueberlassen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
     {
         try {
