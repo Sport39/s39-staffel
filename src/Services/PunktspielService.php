@@ -96,6 +96,116 @@ class PunktspielService
     }
 
     /** Darf dieser Kontakt jetzt speichern? */
+    /** Kundenklassen, die als Privatperson gelten (pkPrivatKlassen, Standard 0,1,5; 0 = ohne Klasse). @return int[] */
+    private function privatKlassen(): array
+    {
+        $out = [];
+        foreach (explode(',', (string)$this->cfg('pkPrivatKlassen', '0,1,5')) as $p) {
+            $p = trim($p);
+            if ($p !== '' && preg_match('/^\d+$/', $p)) {
+                $out[] = (int)$p;
+            }
+        }
+        return $out;
+    }
+
+    /** Ist die Kundenklasse eine Privatkunden-Klasse? Nur die duerfen teilnehmen und Punkte sammeln. */
+    public function privatKlasse(int $classId): bool
+    {
+        return in_array($classId, $this->privatKlassen(), true);
+    }
+
+    private $klassen = [];
+
+    /** Kundenklasse eines Kontakts (-1 = nicht lesbar), je Anfrage zwischengespeichert. */
+    public function kontaktKlasse(int $contactId): int
+    {
+        if (isset($this->klassen[$contactId])) {
+            return $this->klassen[$contactId];
+        }
+        $k = -1;
+        $this->auth->processUnguarded(function () use ($contactId, &$k) {
+            try {
+                $c = $this->contacts->findContactById($contactId);
+                $k = (int)($c->classId ?? 0);
+            } catch (\Throwable $e) {
+            }
+        });
+        $this->klassen[$contactId] = $k;
+        return $k;
+    }
+
+    /** Privatperson? Nicht lesbare Klasse gilt als privat (Fehler der Schnittstelle soll niemanden aussperren). */
+    public function privatKontakt(int $contactId): bool
+    {
+        $k = $this->kontaktKlasse($contactId);
+        return $k < 0 || $this->privatKlasse($k);
+    }
+
+    /** Tage, die ein Partnerverein mindestens gewaehlt bleibt (Vereinswechsel hoechstens einmal pro Halbjahr). */
+    private function wechselTage(): int
+    {
+        return max(0, (int)$this->cfg('pkVereinWechselTage', 182));
+    }
+
+    /** Ab wann der Kontakt seinen Partnerverein wieder wechseln darf ('' = sofort). */
+    public function wechselAb(int $contactId): string
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit']) || (int)($s['vereinId'] ?? 0) <= 0 || $this->wechselTage() <= 0) {
+            return '';
+        }
+        if ($this->mode() === 'test' && in_array($contactId, $this->ints('psTestContacts', '2450'), true)) {
+            return '';
+        }
+        $ab = strtotime((string)($s['vereinSeit'] ?? $s['seit'])) + $this->wechselTage() * 86400;
+        return $ab > time() ? date('c', $ab) : '';
+    }
+
+    const GEB_KEY = 'punktspiel/geburtstage.json';
+
+    /** Geburtstagsliste (Monat-Tag -> Kontakt-IDs) fuer den taeglichen Lauf pflegen. */
+    private function geburtstagIndex(int $contactId, string $alt, string $neu): void
+    {
+        try {
+            $ix = $this->load(self::GEB_KEY);
+            $a = strlen($alt) >= 10 ? substr($alt, 5, 5) : '';
+            $n = strlen($neu) >= 10 ? substr($neu, 5, 5) : '';
+            if ($a !== '' && isset($ix[$a])) {
+                $ix[$a] = array_values(array_diff((array)$ix[$a], [$contactId]));
+                if (!$ix[$a]) {
+                    unset($ix[$a]);
+                }
+            }
+            if ($n !== '') {
+                $ix[$n] = array_values(array_unique(array_merge((array)($ix[$n] ?? []), [$contactId])));
+            }
+            $this->save(self::GEB_KEY, $ix);
+        } catch (\Throwable $e) {
+        }
+    }
+
+    /** Kontakt-IDs mit Geburtstag an diesem Monat-Tag ("MM-DD"). @return int[] */
+    public function geburtstagsKontakte(string $monatTag): array
+    {
+        $ix = $this->load(self::GEB_KEY);
+        return array_map('intval', (array)($ix[$monatTag] ?? []));
+    }
+
+    /** E-Mail und Vorname eines Kontakts (fuer Punktspiel-Mails). */
+    public function kontaktMail(int $contactId): array
+    {
+        $out = ['email' => '', 'vorname' => ''];
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $c = $this->contacts->findContactById($contactId);
+                $out = ['email' => trim((string)($c->email ?? '')), 'vorname' => trim((string)($c->firstName ?? ''))];
+            } catch (\Throwable $e) {
+            }
+        });
+        return $out;
+    }
+
     public function allowed(int $contactId): bool
     {
         $m = $this->mode();
@@ -338,6 +448,8 @@ class PunktspielService
             'freitext' => (string)($s['freitext'] ?? ''),
             'mitgliederpreis' => $classId === $this->memberClass(),
             'klasseAenderbar' => in_array($classId, $this->ints('psAllowedClasses', '1,5'), true),
+            'privat' => $this->privatKlasse($classId),
+            'wechselAb' => $this->wechselAb($contactId),
             'modus' => $this->mode(),
             'darfSpeichern' => $this->allowed($contactId),
         ];
@@ -367,6 +479,9 @@ class PunktspielService
         if (!$this->allowed($contactId)) {
             return ['ok' => false, 'error' => 'Punktspiel ist noch nicht freigeschaltet.'];
         }
+        if (!$this->privatKlasse($classId)) {
+            return ['ok' => false, 'error' => 'Das Punktspiel ist für Privatpersonen. Vereins-, Firmen- und Verbandskonten nehmen nicht teil.'];
+        }
         $freitext = trim(mb_substr(strip_tags($freitext), 0, 120));
         $vereinId = 0;
         $vereinName = '';
@@ -382,6 +497,16 @@ class PunktspielService
 
         $s = $this->load($this->key($contactId));
         $now = date('c');
+        $altVerein = (int)($s['vereinId'] ?? 0);
+        if (!empty($s['seit']) && $altVerein > 0 && $altVerein !== $vereinId) {
+            $ab = $this->wechselAb($contactId);
+            if ($ab !== '') {
+                return ['ok' => false, 'error' => 'Den Partnerverein kannst du höchstens einmal pro Halbjahr wechseln. Der nächste Wechsel ist ab dem ' . date('d.m.Y', strtotime($ab)) . ' möglich.'];
+            }
+        }
+        if (empty($s['seit']) || $altVerein !== $vereinId) {
+            $s['vereinSeit'] = $now;
+        }
         if (empty($s['seit']) && $werbeCode !== '') {
             $w = $this->werberAusCode($werbeCode);
             if ($w > 0 && $w !== $contactId && !empty($this->anmeldung($w))) {
@@ -523,16 +648,26 @@ class PunktspielService
         if ($neu !== '' && $neu !== $alt) {
             if ($alt === '') {
                 $s['gebDatum'] = $neu;
+                $s['gebIndex'] = 1;
                 $this->save($this->key($contactId), $s);
+                $this->geburtstagIndex($contactId, '', $neu);
             } elseif ($n < 1 || $frei) {
                 $s['gebDatum'] = $neu;
                 $s['gebAenderungen'] = $frei ? 1 : $n + 1;
                 $s['gebVorher'] = $alt;
                 $s['gebGeaendert'] = date('c');
+                $s['gebIndex'] = 1;
                 $this->save($this->key($contactId), $s);
+                $this->geburtstagIndex($contactId, $alt, $neu);
             } else {
                 $gesperrt = true;
             }
+        }
+        if (!empty($s['gebDatum']) && empty($s['gebIndex'])) {
+            // aeltere Konten einmalig in die Geburtstagsliste aufnehmen
+            $s['gebIndex'] = 1;
+            $this->save($this->key($contactId), $s);
+            $this->geburtstagIndex($contactId, '', (string)$s['gebDatum']);
         }
         return ['datum' => (string)($s['gebDatum'] ?? ''), 'aenderungen' => (int)($s['gebAenderungen'] ?? 0), 'gesperrt' => $gesperrt];
     }
