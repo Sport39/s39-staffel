@@ -193,7 +193,13 @@ class VerwaltungController extends Controller
                 if ($name === '' || $datum === '') {
                     return $response->json(['fehler' => 'Bitte Name und Datum angeben.'], 400);
                 }
+                $von = preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string)$request->get('von', '')) ? (string)$request->get('von') : '';
+                $bis = preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', (string)$request->get('bis', '')) ? (string)$request->get('bis') : '';
+                if ($von !== '' && $bis !== '' && $bis <= $von) {
+                    return $response->json(['fehler' => 'Das Ende des Eincheck-Zeitfensters muss nach dem Beginn liegen.'], 400);
+                }
                 $e = array_merge($e, ['name' => $name, 'datum' => $datum, 'zeit' => $this->txt($request, 'zeit', 30), 'ort' => $this->txt($request, 'ort', 120),
+                    'von' => $von, 'bis' => $bis,
                     'punkte' => max(0, min(5000, (int)$request->get('punkte', 200))), 'code' => (string)($alt['code'] ?? $this->code($id))]);
             } elseif ($bereich === 'aktionen') {
                 $vonD = $this->datum((string)$request->get('vonDatum', ''));

@@ -102,6 +102,8 @@ Plugin-Crons starten in Set 37 nicht. `GET /rest/s39staffel/takt` erledigt bei j
 - Wer sich mit dem Code **zum ersten Mal** beim Punktspiel anmeldet (`POST /rest/s39staffel/punktspiel` mit `werber`), wird dem Werber zugeordnet. Eigener Code zählt nicht.
 - Sobald der erste Einkauf des Geworbenen freigeschaltet ist (30 Tage, ohne Rückgabe), bekommen beide `pkWerben` (100) Punkte. Nur Neukunden: Kundenkonto höchstens `pkWerbenNeuTage` (30) vor der Anmeldung angelegt; sonst Vermerk ohne Punkte.
 - Schutz: Der erste Einkauf muss nach Retouren mindestens `pkWerbenMin` (20 €) Warenwert haben, sonst zählt erst ein späterer Einkauf. Gleiche Anschrift wie der Werber gibt keine Punkte. Je Werber höchstens `pkWerbenMax` (20) Gutschriften pro Jahr, danach Meldung in „Auffällig“.
+- Schutz gegen Punkte ohne Einkauf (1.13.2): Einlösen und Übertragen an die Mannschaftskasse erst nach dem ersten freigeschalteten Einkauf. Geburtstagspunkte nur, wenn der Geburtstag mindestens 30 Tage nach der Anmeldung liegt. Veranstaltungen: optionales Zeitfenster (von/bis) fürs Einchecken per QR-Code; das Scannen der Clubkarte durch Mitarbeiter geht den ganzen Tag.
+- Freischaltung: 30 Tage ab Warenausgang (Statushistorie, erster Status 7.x), nicht ab Bestelldatum.
 - Retouren: Gutschriften ziehen die Punkte des Einkaufs anteilig ab, inklusive Aktions-, Coupon- und Abholpunkten; bei bereits freien Punkten auch den Anteil der Mannschaftskasse. Stempelkarte, Abzeichen und Freunde werben zählen nur den Warenwert nach Retouren.
 - Nicht geprüft wird: gleiche Anschrift (laut Konzept gewünscht, noch offen).
 

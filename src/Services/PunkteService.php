@@ -10,6 +10,7 @@ use Plenty\Modules\Order\Coupon\Campaign\Code\Contracts\CouponCampaignCodeReposi
 use Plenty\Modules\Order\Coupon\Campaign\Contracts\CouponCampaignRepositoryContract;
 use Plenty\Modules\Order\Coupon\Campaign\Reference\Contracts\CouponCampaignReferenceRepositoryContract;
 use Plenty\Modules\Order\Contracts\OrderRepositoryContract;
+use Plenty\Modules\Order\StatusHistory\Contracts\StatusHistoryRepositoryContract;
 use Plenty\Modules\Plugin\DataBase\Contracts\DataBase;
 use Plenty\Modules\Plugin\Storage\Contracts\StorageRepositoryContract;
 use Plenty\Plugin\ConfigRepository;
@@ -153,10 +154,35 @@ class PunkteService
             return [];
         }
         $out = [];
+        $refs = [];
+        $liste = [];
         foreach ((array)$r as $b) {
             if ($b instanceof PunkteBuchung && $b->konto === $konto) {
-                $out[] = $b;
+                $liste[] = $b;
             }
+        }
+        usort($liste, function ($a, $b) {
+            return (int)$a->id <=> (int)$b->id;
+        });
+        foreach ($liste as $b) {
+            // Schutz gegen Doppelbuchungen bei gleichzeitigen Anfragen (z. B. Ereignis + Nachholen):
+            // dieselbe ref zaehlt nur einmal, die spaetere Buchung wird storniert.
+            $k = $b->art . '|' . $b->ref;
+            $einmalig = $b->ref !== '' && !preg_match('/^(manuell|korrektur|ueb):/', (string)$b->ref);
+            if ($einmalig && $b->status !== 'storniert' && isset($refs[$k])) {
+                try {
+                    $b->status = 'storniert';
+                    $b->text = trim($b->text . ' – doppelt, storniert');
+                    $this->update($b);
+                } catch (\Throwable $e) {
+                    $this->err('doppelt', $e);
+                }
+                continue;
+            }
+            if ($einmalig && $b->status !== 'storniert') {
+                $refs[$k] = true;
+            }
+            $out[] = $b;
         }
         $this->bCache[$ck] = $out;
         return $out;
@@ -384,6 +410,10 @@ class PunkteService
         }
         $out['bekannt'] = true;
         $heute = strtotime(date('Y-m-d'));
+        // Schutz: Geburtstagspunkte nur, wenn der Geburtstag mindestens 30 Tage nach der Punktspiel-Anmeldung liegt
+        $tn = $this->teilnehmer($contactId);
+        $seit = strtotime(substr((string)($tn['seit'] ?? ''), 0, 10));
+        $frueh = $seit ? $seit + 30 * 86400 : 0;
         foreach ([(int)date('Y'), (int)date('Y') - 1] as $jahr) {
             $tag = strtotime($jahr . '-' . $m[2] . '-' . $m[3]);
             if ($tag === false) {
@@ -396,7 +426,7 @@ class PunkteService
                 }
                 continue;
             }
-            if ($heute >= $tag && $heute - $tag <= 30 * 86400 && $this->geburtstagPunkte() > 0) {
+            if ($heute >= $tag && $heute - $tag <= 30 * 86400 && $this->geburtstagPunkte() > 0 && $frueh > 0 && $tag >= $frueh) {
                 $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->geburtstagPunkte(), 'status' => 'frei',
                     'ref' => $ref, 'text' => 'Alles Gute zum Geburtstag!']);
                 if ($jahr === (int)date('Y')) {
@@ -929,6 +959,29 @@ class PunkteService
 
     /* ---------------- Freischalten / Verfall ---------------- */
 
+    /** Zeitpunkt, zu dem der Auftrag zuerst Status 7 (Warenausgang) erreicht hat; 0 = unbekannt. */
+    private function versandZeit(int $orderId): int
+    {
+        $t = 0;
+        $this->auth->processUnguarded(function () use ($orderId, &$t) {
+            try {
+                /** @var StatusHistoryRepositoryContract $repo */
+                $repo = pluginApp(StatusHistoryRepositoryContract::class);
+                foreach ((array)$repo->getStatusHistoryByOrderId($orderId) as $e) {
+                    $a = $this->arr($e);
+                    $st = (float)($a['statusId'] ?? 0);
+                    $z = strtotime((string)($a['createdAt'] ?? ''));
+                    if ($st >= 7 && $st < 8 && $z && ($t === 0 || $z < $t)) {
+                        $t = $z;
+                    }
+                }
+            } catch (\Throwable $e) {
+                $this->err('statushistorie.' . $orderId, $e);
+            }
+        });
+        return $t;
+    }
+
     /** Faellige vorgemerkte Buchungen eines Kontakts pruefen. */
     public function freischalten(int $contactId): int
     {
@@ -949,6 +1002,13 @@ class PunkteService
             }
             if ($o && $status > 0 && $status < 7) {
                 $b->freiAb = date('c', $now + 7 * 86400); // noch nicht versendet
+                $this->update($b);
+                continue;
+            }
+            // Teilnahmebedingungen: 30 Tage nach Versand bzw. Ladenkauf (nicht nach Bestelldatum)
+            $versand = $o ? $this->versandZeit((int)$b->orderId) : 0;
+            if ($versand > 0 && $versand + $this->releaseDays() * 86400 > $now) {
+                $b->freiAb = date('c', $versand + $this->releaseDays() * 86400);
                 $this->update($b);
                 continue;
             }
@@ -1187,7 +1247,8 @@ class PunkteService
             'kasse' => $this->kasse($contactId),
             'abzeichen' => $abz,
             'coupons' => $this->couponsFuer($contactId),
-            'einloesbarEuro' => $frei >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
+            'ersterKauf' => $this->ersterKauf($contactId),
+            'einloesbarEuro' => $frei >= self::AB_PUNKTE && $this->ersterKauf($contactId) ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
 
@@ -1405,7 +1466,8 @@ class PunkteService
         $sammler = [];
         foreach ($alle as $b) {
             $vid = (int)$b->vereinId;
-            if ($b->status !== 'frei' || $b->punkte <= 0 || $vid <= 0) {
+            // gezaehlt: Gutschriften; abgezogen: Rueckgaben (negativer Vereinsanteil), nicht aber Einloesungen
+            if ($b->status !== 'frei' || $vid <= 0 || ($b->punkte <= 0 && !($b->punkte < 0 && $b->art === 'verein'))) {
                 continue;
             }
             $t = strtotime((string)$b->createdAt);
@@ -1413,7 +1475,9 @@ class PunkteService
                 continue;
             }
             $summe[$vid] = ($summe[$vid] ?? 0) + (int)$b->punkte;
-            $sammler[$vid][(int)$b->contactId] = true;
+            if ($b->punkte > 0) {
+                $sammler[$vid][(int)$b->contactId] = true;
+            }
         }
         $liste = [];
         foreach ($summe as $vid => $p) {
@@ -1517,6 +1581,9 @@ class PunkteService
         if (!$tn || $vid <= 0) {
             return ['fehler' => 'Punkte kannst du nur an einen Partnerverein übertragen.'];
         }
+        if (!$this->ersterKauf($contactId)) {
+            return ['fehler' => 'Punkte übertragen kannst du nach deinem ersten freigeschalteten Einkauf.'];
+        }
         $stand = $this->freieSumme($contactId);
         if ($menge <= 0) {
             $menge = $stand;
@@ -1531,6 +1598,16 @@ class PunkteService
         $name = (string)($tn['vereinName'] ?? 'deinen Verein');
         $this->book(['contactId' => $contactId, 'art' => 'ueberlassen', 'punkte' => -$menge, 'status' => 'frei', 'ref' => $ref,
             'text' => 'An die Mannschaftskasse von ' . $name]);
+        if ($this->freieSumme($contactId) < 0) {
+            // gleichzeitige Anfrage: eigene Abbuchung zuruecknehmen
+            $x = $this->findRef($contactId, $ref);
+            if ($x !== null) {
+                $x->status = 'storniert';
+                $x->text = trim($x->text . ' – nicht genug Punkte, storniert');
+                $this->update($x);
+            }
+            return ['fehler' => 'So viele Punkte hast du nicht. Bitte lade die Seite neu.'];
+        }
         $this->book(['konto' => 'verein', 'contactId' => $contactId, 'vereinId' => $vid, 'art' => 'ueberlassen', 'punkte' => $menge,
             'status' => 'frei', 'ref' => $ref, 'text' => 'Von einem Mitglied übertragen']);
         $this->schreiben('punktspiel/rangliste.json', []);
@@ -1954,6 +2031,17 @@ class PunkteService
         return $c;
     }
 
+    /** Hat der Kontakt mindestens einen freigeschalteten Einkauf (mit Punkten)? Voraussetzung fuers Einloesen und Uebertragen. */
+    public function ersterKauf(int $contactId): bool
+    {
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art === 'kauf' && $b->status === 'frei' && $b->punkte > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private function freieSumme(int $contactId): int
     {
         $sum = 0;
@@ -1993,6 +2081,9 @@ class PunkteService
         }
         if ($euro < self::SCHRITT || $euro % self::SCHRITT !== 0) {
             return ['fehler' => 'Eingelöst wird in Schritten von 5 €.'];
+        }
+        if (!$this->ersterKauf($contactId)) {
+            return ['fehler' => 'Einlösen kannst du nach deinem ersten freigeschalteten Einkauf.'];
         }
         $this->codesPruefen($contactId, 0);
         $alt = '';
@@ -2046,6 +2137,11 @@ class PunkteService
         }
         $this->book(['contactId' => $contactId, 'art' => 'einloesen', 'punkte' => -$euro * 100, 'status' => 'frei',
             'ref' => 'code:' . $code, 'betrag' => $euro, 'freiAb' => $bis, 'text' => 'Eingelöst: ' . $euro . ' € (Code ' . $code . ')']);
+        // Gleichzeitige Anfragen (Doppelklick, zwei Geraete): Stand darf nicht unter 0 fallen
+        if ($this->freieSumme($contactId) < 0) {
+            $this->zuruecknehmen($contactId, $code, false);
+            return ['fehler' => 'Dafür reichen deine Punkte nicht. Bitte lade die Seite neu.'];
+        }
         $out = ['ok' => true, 'code' => $code, 'euro' => $euro, 'bis' => $bis, 'kampagne' => $kid];
         if ($warenkorb) {
             try {
@@ -3022,6 +3118,13 @@ class PunkteService
         $name = (string)($v['name'] ?? 'Veranstaltung');
         if ((string)($v['datum'] ?? '') !== date('Y-m-d')) {
             return ['fehler' => 'Einchecken geht nur am Tag der Veranstaltung (' . date('d.m.Y', strtotime((string)$v['datum'])) . ').', 'name' => $name];
+        }
+        // Gaeste (QR-Code) nur im Zeitfenster der Veranstaltung, falls eines eingetragen ist
+        $von = (string)($v['von'] ?? '');
+        $bis = (string)($v['bis'] ?? '');
+        $uhr = date('H:i');
+        if ($wie !== 'scan' && (($von !== '' && $uhr < $von) || ($bis !== '' && $uhr > $bis))) {
+            return ['fehler' => 'Einchecken geht nur während der Veranstaltung (' . ($von !== '' ? $von : '00:00') . '–' . ($bis !== '' ? $bis : '24:00') . ' Uhr).', 'name' => $name];
         }
         if (!$this->teilnehmer($contactId)) {
             return ['fehler' => 'Kein Punktspiel-Konto.', 'keinKonto' => true, 'name' => $name];
