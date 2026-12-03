@@ -28,7 +28,7 @@ use S39Staffel\Services\PunkteService;
  */
 class VerwaltungController extends Controller
 {
-    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen', 'coupons'];
+    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen', 'coupons', 'duelle'];
 
     private function ich(ContactRepositoryContract $contacts, PunktspielService $ps): int
     {
@@ -70,7 +70,7 @@ class VerwaltungController extends Controller
 
     private function neueId(string $bereich, array $liste): string
     {
-        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k', 'coupons' => 'c'];
+        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k', 'coupons' => 'c', 'duelle' => 'd'];
         return ($p[$bereich] ?? 'x') . date('ymdHis') . count($liste);
     }
 
@@ -127,7 +127,7 @@ class VerwaltungController extends Controller
             return $response->json(['ok' => true, 'modus' => $ps->mode(), 'heute' => date('Y-m-d'),
                 'ziele' => $ziele, 'preise' => (array)($vw['preise'] ?? []), 'abzeichen' => (array)($vw['abzeichen'] ?? []),
                 'veranstaltungen' => $ver, 'aktionen' => (array)($vw['aktionen'] ?? []),
-                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(),
+                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(), 'duelle' => $pk->duellUebersicht(), 'meilensteine' => $pk->meilensteine(),
                 'auffaelligTakt' => (string)($vw['auffaelligTakt'] ?? ''), 'monatsmail' => !empty($vw['monatsmail']),
                 'uebersicht' => $pk->uebersicht(), 'vereine' => $vereine]);
         } catch (\Throwable $e) {
@@ -200,6 +200,32 @@ class VerwaltungController extends Controller
                 }
                 $e = array_merge($e, ['titel' => $titel, 'text' => $this->txt($request, 'text', 200), 'kuerzel' => mb_substr($this->txt($request, 'kuerzel', 3), 0, 3),
                     'regel' => $regel, 'punkte' => max(0, min(5000, (int)$request->get('punkte', 50)))]);
+            } elseif ($bereich === 'duelle') {
+                $a = (int)$request->get('a', 0);
+                $b = (int)$request->get('b', 0);
+                $vonD = $this->datum((string)$request->get('vonDatum', ''));
+                $bisD = $this->datum((string)$request->get('bisDatum', ''));
+                $namen = [];
+                foreach ($ps->vereine() as $v) {
+                    $namen[(int)$v['id']] = (string)$v['name'];
+                }
+                if (!isset($namen[$a]) || !isset($namen[$b]) || $a === $b) {
+                    return $response->json(['fehler' => 'Bitte zwei verschiedene Partnervereine wählen.'], 400);
+                }
+                if ($vonD === '' || $bisD === '' || $bisD < $vonD || strtotime($bisD) - strtotime($vonD) > 31 * 86400) {
+                    return $response->json(['fehler' => 'Bitte Start und Ende angeben (höchstens 31 Tage).'], 400);
+                }
+                foreach ($pk->duellUebersicht() as $du) {
+                    if ((string)($du['id'] ?? '') === $id && !empty($du['fertig'])) {
+                        return $response->json(['fehler' => 'Dieses Duell ist schon ausgewertet und kann nicht mehr geändert werden.'], 400);
+                    }
+                }
+                $bonus = max(0, min(50000, (int)$request->get('bonus', 2500)));
+                $titel = $this->txt($request, 'titel', 80) ?: ($namen[$a] . ' gegen ' . $namen[$b]);
+                $e = array_merge($e, ['titel' => $titel, 'a' => $a, 'b' => $b, 'aName' => $namen[$a], 'bName' => $namen[$b], 'von' => $vonD, 'bis' => $bisD,
+                    'wertung' => (string)$request->get('wertung', 'gesamt') === 'mitglied' ? 'mitglied' : 'gesamt', 'bonus' => $bonus]);
+                $pk->vereinCacheLeeren($a);
+                $pk->vereinCacheLeeren($b);
             } elseif ($bereich === 'veranstaltungen') {
                 $name = $this->txt($request, 'name', 80);
                 $datum = $this->datum((string)$request->get('datum', ''));

@@ -1143,6 +1143,7 @@ class PunkteService
                 if ($netto >= $this->werbenMin()) {
                     $this->werbenPruefen($contactId);
                 }
+                $this->aktivMerken($contactId, (int)$b->vereinId);
             }
         }
         if ($n > 0) {
@@ -1203,6 +1204,15 @@ class PunkteService
         if ($this->findRef($werber, 'werben:' . $contactId) === null) {
             $this->book(['contactId' => $werber, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
                 'ref' => 'werben:' . $contactId, 'text' => 'Freund geworben: erster Einkauf freigeschaltet']);
+            // gleicher Partnerverein: kleiner Bonus fuer die Mannschaftskasse
+            $vid = (int)($tn['vereinId'] ?? 0);
+            $wt = $this->teilnehmer($werber);
+            if ($vid > 0 && $this->werbenVerein() > 0 && (int)($wt['vereinId'] ?? 0) === $vid
+                && $this->findRef($werber, 'werbenverein:' . $contactId, 'verein') === null) {
+                $this->book(['konto' => 'verein', 'contactId' => $werber, 'vereinId' => $vid, 'art' => 'bonus', 'punkte' => $this->werbenVerein(),
+                    'status' => 'frei', 'ref' => 'werbenverein:' . $contactId, 'text' => 'Bonus: Mitglied hat ein neues Mitglied geworben']);
+                $this->vereinCacheLeeren($vid);
+            }
         }
     }
 
@@ -1466,7 +1476,9 @@ class PunkteService
             $t = strtotime((string)$b->createdAt);
             if ($b->punkte > 0 && $t && $this->saison($t) === $jetzt) {
                 $saisonP += $b->punkte;
-                $sammler[(int)$b->contactId] = true;
+                if ((int)$b->contactId > 0) {
+                    $sammler[(int)$b->contactId] = true;
+                }
             }
         }
         return ['punkte' => $saldo, 'saison' => $saisonP, 'sammler' => count($sammler),
@@ -1525,7 +1537,8 @@ class PunkteService
         $r = ['aktiv' => true, 'id' => $vereinId, 'name' => $name, 'punkte' => (int)$st['punkte'],
             'sammler' => (int)$st['sammler'], 'platzMonat' => $aus ? 0 : $pm, 'platzSaison' => $aus ? 0 : $ps,
             'monatName' => (string)$rl['monatName'], 'saisonName' => (string)$rl['saisonName'],
-            'ziel' => $ziel ?: null, 'rangliste' => !$aus, 'gestartet' => (bool)$rl['gestartet']];
+            'ziel' => $ziel ?: null, 'rangliste' => !$aus, 'gestartet' => (bool)$rl['gestartet'],
+            'aktive' => $this->aktive($vereinId), 'meilenstein' => $this->meilensteinNaechster($vereinId), 'duell' => $this->duellFuer($vereinId)];
         $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
         return $r;
     }
@@ -1583,6 +1596,8 @@ class PunkteService
             'preisMonat' => $this->monatsPreis($jetzt),
             'preise' => $this->preise($jetzt),
             'vormonat' => $vor,
+            'aufsteiger' => $this->aufsteiger(date('Y-m', $jetzt), $namen, $aus),
+            'aufsteigerVormonat' => array_slice($this->aufsteiger(date('Y-m', $vorVon), $namen, $aus), 0, 1),
             'gestartet' => !$ab || $jetzt >= $ab,
             'start' => $ab ? date('d.m.Y', $ab) : '',
         ];
@@ -1606,7 +1621,7 @@ class PunkteService
                 continue;
             }
             $summe[$vid] = ($summe[$vid] ?? 0) + (int)$b->punkte;
-            if ($b->punkte > 0) {
+            if ($b->punkte > 0 && (int)$b->contactId > 0) {
                 $sammler[$vid][(int)$b->contactId] = true;
             }
         }
@@ -1705,7 +1720,10 @@ class PunkteService
     }
 
     /** Punkte an die Mannschaftskasse uebertragen. $menge <= 0: alle freien Punkte. */
-    public function ueberlassen(int $contactId, int $menge): array
+    /** Kleinste Menge, die an die Mannschaftskasse uebertragen werden kann. */
+    const UEBERTRAG_MIN = 250;
+
+    public function ueberlassen(int $contactId, int $menge, bool $auto = false): array
     {
         $tn = $this->teilnehmer($contactId);
         $vid = (int)($tn['vereinId'] ?? 0);
@@ -1721,6 +1739,10 @@ class PunkteService
         }
         if ($menge <= 0) {
             return ['fehler' => 'Du hast gerade keine Punkte zum Übertragen.'];
+        }
+        // die Mindestmenge gilt nur fuers Uebertragen von Hand, nicht fuer "alle Punkte automatisch an den Verein"
+        if (!$auto && $menge < self::UEBERTRAG_MIN) {
+            return ['fehler' => 'Übertragen kannst du ab ' . self::UEBERTRAG_MIN . ' Punkten.'];
         }
         if ($menge > $stand) {
             return ['fehler' => 'So viele Punkte hast du nicht (' . $stand . ' Punkte).'];
@@ -1756,7 +1778,7 @@ class PunkteService
         if ($stand <= 0) {
             return 0;
         }
-        $r = $this->ueberlassen($contactId, $stand);
+        $r = $this->ueberlassen($contactId, $stand, true);
         return empty($r['ok']) ? 0 : $stand;
     }
 
@@ -2464,6 +2486,13 @@ class PunkteService
             } catch (\Throwable $e) {
                 $this->err('lauf.verfall', $e);
             }
+            try {
+                $tagesInfo['ersterKauf'] = $this->ersterKaufLauf();
+                $tagesInfo['berichte'] = $this->berichtLauf();
+                $tagesInfo['duelle'] = $this->duellAbschluss();
+            } catch (\Throwable $e) {
+                $this->err('lauf.verein', $e);
+            }
         }
         $erinnertJetzt = 0;
         try {
@@ -2578,18 +2607,12 @@ class PunkteService
             return false;
         }
         $ok = false;
-        $diag = ['treffer' => 0, 'felder' => '', 'wert' => '', 'fehler' => ''];
-        $this->auth->processUnguarded(function () use ($email, &$ok, &$diag) {
+        $this->auth->processUnguarded(function () use ($email, &$ok) {
             try {
                 $repo = pluginApp(NewsletterRepositoryContract::class);
                 // Plenty liefert hier eine Collection, kein Array: erst in eine Liste umwandeln
                 foreach ($this->arr($repo->getRecipientsByEMail($email)) as $r) {
                     $a = $this->arr($r);
-                    $diag['treffer']++;
-                    $diag['felder'] = implode(',', array_slice(array_keys($a), 0, 20));
-                    $diag['wert'] = substr((string)json_encode($a['confirmedTimestamp'] ?? null), 0, 30);
-                    $diag['eintraege'] = trim((string)($diag['eintraege'] ?? '') . ' | Liste ' . (int)($a['folderId'] ?? 0) . ', angemeldet '
-                        . substr((string)json_encode($a['timestamp'] ?? null), 0, 24) . ', bestaetigt ' . substr((string)json_encode($a['confirmedTimestamp'] ?? null), 0, 24), ' |');
                     // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
                     $t = trim((string)($a['confirmedTimestamp'] ?? ''));
                     $zahl = (int)$t;
@@ -2598,18 +2621,405 @@ class PunkteService
                     }
                 }
             } catch (\Throwable $e) {
-                $diag['fehler'] = substr(str_replace($email, '…', (string)$e->getMessage()), 0, 120);
                 $this->err('newsletter.pruefen', $e);
             }
         });
-        if (!$ok) {
-            // fuer die Fehlersuche: Form der Antwort von Plenty, ohne Adresse
-            $this->mailDiag['newsletter'] = $diag;
-        }
         return $ok;
     }
 
     private $mailDiag = [];
+
+    /* ---------------- Vereine: aktive Mitglieder, Meilensteine, Aufsteiger, Duell, Monatsbericht ---------------- */
+
+    const AKTIV = 'punktspiel/aktiv.json';
+    const KAUF_ERINNERT = 'punktspiel/erster-kauf-erinnert.json';
+    const BERICHT = 'punktspiel/vereinsbericht.json';
+    const DUELL_STAND = 'punktspiel/duell-stand.json';
+
+    private $listeCache = [];
+
+    private function werbenVerein(): int { return max(0, (int)$this->cfg('pkWerbenVerein', 100)); }
+    private function ersterKaufTage(): int { return max(7, (int)$this->cfg('pkErsterKaufTage', 30)); }
+
+    /** Erinnerung "noch kein Einkauf": aus | newsletter (Werbung, deshalb kein "alle"). */
+    private function ersterKaufMail(): string
+    {
+        return (string)$this->cfg('pkErsterKaufMail', 'newsletter') === 'newsletter' ? 'newsletter' : 'aus';
+    }
+
+    /** Meilensteine aus pkMeilensteine "25:2500,50:5000": aktive Mitglieder => Bonuspunkte fuer die Mannschaftskasse. */
+    public function meilensteine(): array
+    {
+        $paare = [];
+        foreach (explode(',', (string)$this->cfg('pkMeilensteine', '25:2500,50:5000,100:10000')) as $p) {
+            $t = explode(':', trim($p));
+            if (count($t) === 2 && (int)$t[0] > 0 && (int)$t[1] > 0) {
+                $paare[] = [(int)$t[0], min(100000, (int)$t[1])];
+            }
+        }
+        usort($paare, function ($x, $y) {
+            return $x[0] <=> $y[0];
+        });
+        $out = [];
+        foreach ($paare as $x) {
+            $out[$x[0]] = $x[1];
+        }
+        return $out;
+    }
+
+    /** Aktive Mitglieder eines Vereins: Teilnehmer mit mindestens einem freigeschalteten Einkauf fuer diesen Verein. */
+    public function aktive(int $vereinId): int
+    {
+        return count((array)($this->lesen(self::AKTIV)[(string)$vereinId] ?? []));
+    }
+
+    /** Beim ersten freigeschalteten Einkauf: Mitglied als aktiv merken und Meilensteine des Vereins pruefen. */
+    private function aktivMerken(int $contactId, int $vereinId): void
+    {
+        if ($contactId <= 0 || $vereinId <= 0) {
+            return;
+        }
+        $a = $this->lesen(self::AKTIV);
+        $k = (string)$vereinId;
+        $a[$k] = (array)($a[$k] ?? []);
+        if (isset($a[$k][(string)$contactId])) {
+            return;
+        }
+        $a[$k][(string)$contactId] = date('Y-m-d');
+        $this->schreiben(self::AKTIV, $a);
+        $anzahl = count($a[$k]);
+        $ms = $this->meilensteine();
+        if ($ms) {
+            $da = [];
+            foreach ($this->vereinsbuchungen($vereinId) as $b) {
+                if ($b->status === 'frei' && strpos((string)$b->ref, 'meilenstein:') === 0) {
+                    $da[(string)$b->ref] = true;
+                }
+            }
+            foreach ($ms as $m => $p) {
+                if ($anzahl >= $m && !isset($da['meilenstein:' . $m])) {
+                    $this->book(['konto' => 'verein', 'contactId' => 0, 'vereinId' => $vereinId, 'art' => 'bonus', 'punkte' => $p,
+                        'status' => 'frei', 'ref' => 'meilenstein:' . $m, 'text' => 'Meilenstein: ' . $m . ' aktive Mitglieder']);
+                }
+            }
+        }
+        $this->vereinCacheLeeren($vereinId);
+        $this->schreiben('punktspiel/rangliste.json', []);
+    }
+
+    /** Naechster Meilenstein eines Vereins fuer die Teamshop-Seite, [] wenn alle erreicht oder keine eingestellt. */
+    public function meilensteinNaechster(int $vereinId): array
+    {
+        $n = $this->aktive($vereinId);
+        foreach ($this->meilensteine() as $m => $p) {
+            if ($n < $m) {
+                return ['bei' => $m, 'fehlen' => $m - $n, 'bonus' => $p];
+            }
+        }
+        return [];
+    }
+
+    /** Aufsteiger: Vereine mit den meisten neuen aktiven Mitgliedern im Monat (Y-m), hoechstens 10. */
+    private function aufsteiger(string $monat, array $namen, array $aus): array
+    {
+        $liste = [];
+        foreach ($this->lesen(self::AKTIV) as $vid => $leute) {
+            $vid = (int)$vid;
+            if (in_array($vid, $aus, true) || !isset($namen[$vid])) {
+                continue;
+            }
+            $neu = 0;
+            foreach ((array)$leute as $tag) {
+                if (substr((string)$tag, 0, 7) === $monat) {
+                    $neu++;
+                }
+            }
+            if ($neu > 0) {
+                $liste[] = ['id' => $vid, 'name' => (string)$namen[$vid]['name'], 'img' => (string)($namen[$vid]['img'] ?? ''), 'neu' => $neu,
+                    'aktive' => count((array)$leute)];
+            }
+        }
+        usort($liste, function ($a, $b) {
+            return $b['neu'] <=> $a['neu'] ?: $b['aktive'] <=> $a['aktive'];
+        });
+        foreach ($liste as $i => $e) {
+            $liste[$i]['platz'] = $i + 1;
+        }
+        return array_slice($liste, 0, 10);
+    }
+
+    private function hatKauf(int $contactId): bool
+    {
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Taeglich: wer sich vor pkErsterKaufTage Tagen angemeldet und noch nichts gekauft hat, bekommt einmalig eine Erinnerung. */
+    public function ersterKaufLauf(): int
+    {
+        if ($this->ersterKaufMail() === 'aus') {
+            return 0;
+        }
+        $bis = time() - $this->ersterKaufTage() * 86400;
+        $von = $bis - 14 * 86400;
+        $erinnert = $this->lesen(self::KAUF_ERINNERT);
+        $neu = [];
+        try {
+            $r = (array)$this->db->query(PunkteBuchung::class)->where('art', '=', 'willkommen')->get();
+        } catch (\Throwable $e) {
+            $this->err('ersterkauf.lauf', $e);
+            return 0;
+        }
+        foreach ($r as $b) {
+            if (!($b instanceof PunkteBuchung) || $b->konto !== 'kunde') {
+                continue;
+            }
+            $t = (int)strtotime((string)$b->createdAt);
+            $cid = (int)$b->contactId;
+            if ($t < $von || $t > $bis || $cid <= 0 || isset($erinnert[(string)$cid])) {
+                continue;
+            }
+            $erinnert[(string)$cid] = date('Y-m-d');
+            if (!$this->hatKauf($cid)) {
+                $neu[] = ['t' => 'e', 'id' => 'e', 'cid' => $cid];
+            }
+        }
+        if ($neu) {
+            $this->schreiben(self::MAIL_SCHLANGE, array_merge(array_values($this->lesen(self::MAIL_SCHLANGE)), $neu));
+        }
+        $this->schreiben(self::KAUF_ERINNERT, $erinnert);
+        return count($neu);
+    }
+
+    /** Ansprechpartner je Verein aus pkVereinKontakte "VereinsID:KontaktID,...". @return array [[vereinId, kontaktId], ...] */
+    private function vereinKontakte(): array
+    {
+        $out = [];
+        foreach (explode(',', (string)$this->cfg('pkVereinKontakte', '')) as $p) {
+            $t = explode(':', trim($p));
+            if (count($t) === 2 && (int)$t[0] > 0 && (int)$t[1] > 0) {
+                $out[] = [(int)$t[0], (int)$t[1]];
+            }
+        }
+        return $out;
+    }
+
+    /** Am Monatsanfang: Monatsbericht fuer jeden Verein mit Ansprechpartner in die Mail-Warteschlange legen (pkVereinBericht an|aus). */
+    public function berichtLauf(): int
+    {
+        if ((string)$this->cfg('pkVereinBericht', 'an') !== 'an' || (int)date('j') > 5) {
+            return 0;
+        }
+        $vorVon = mktime(0, 0, 0, (int)date('n') - 1, 1, (int)date('Y'));
+        $monat = date('Y-m', $vorVon);
+        $ab = strtotime((string)$this->cfg('pkRanglisteAb', '2027-01-01'));
+        if ($ab && $monat < date('Y-m', $ab)) {
+            return 0;
+        }
+        $st = $this->lesen(self::BERICHT);
+        if ((string)($st['monat'] ?? '') === $monat) {
+            return 0;
+        }
+        $neu = [];
+        foreach ($this->vereinKontakte() as $vk) {
+            $neu[] = ['t' => 'b', 'id' => 'b', 'vid' => $vk[0], 'cid' => $vk[1], 'monat' => $monat];
+        }
+        if ($neu) {
+            $this->schreiben(self::MAIL_SCHLANGE, array_merge(array_values($this->lesen(self::MAIL_SCHLANGE)), $neu));
+        }
+        $this->schreiben(self::BERICHT, ['monat' => $monat, 'am' => $this->now(), 'geplant' => count($neu)]);
+        return count($neu);
+    }
+
+    /** Daten des Monatsberichts eines Vereins fuer den Monat Y-m. */
+    public function berichtDaten(int $vereinId, string $monat): array
+    {
+        $von = strtotime($monat . '-01 00:00:00');
+        $bis = mktime(0, 0, 0, (int)date('n', $von) + 1, 1, (int)date('Y', $von));
+        $namen = [];
+        foreach ($this->punktspiel->vereine() as $v) {
+            $namen[(int)$v['id']] = $v;
+        }
+        $aus = $this->zahlen('pkVereinAus');
+        if (!isset($this->listeCache[$monat])) {
+            $this->listeCache[$monat] = $this->liste($this->vereinsbuchungen(0), $namen, $aus, $von, $bis, false);
+        }
+        $platz = 0;
+        $punkte = 0;
+        $sammler = 0;
+        foreach ($this->listeCache[$monat] as $e) {
+            if ((int)$e['id'] === $vereinId) {
+                $platz = (int)$e['platz'];
+                $punkte = (int)$e['punkte'];
+                $sammler = (int)$e['sammler'];
+            }
+        }
+        $neu = 0;
+        foreach ((array)($this->lesen(self::AKTIV)[(string)$vereinId] ?? []) as $tag) {
+            if (substr((string)$tag, 0, 7) === $monat) {
+                $neu++;
+            }
+        }
+        $st = $this->vereinStand($vereinId);
+        $ziel = $this->ziel($vereinId);
+        return ['name' => (string)($namen[$vereinId]['name'] ?? ('Verein ' . $vereinId)), 'monat' => $this->monatName($von), 'platz' => $platz,
+            'vereine' => count($this->listeCache[$monat]), 'punkteMonat' => $punkte, 'sammlerMonat' => $sammler, 'neu' => $neu,
+            'aktive' => $this->aktive($vereinId), 'kasse' => (int)$st['punkte'], 'ziel' => $ziel,
+            'fehlt' => $ziel ? max(0, (int)$ziel['punkte'] - (int)$st['punkte']) : 0, 'meilenstein' => $this->meilensteinNaechster($vereinId),
+            'rangliste' => !in_array($vereinId, $aus, true)];
+    }
+
+    /** Monatsbericht an den Ansprechpartner eines Vereins schicken. */
+    private function berichtSenden(int $vereinId, int $contactId, string $monat): bool
+    {
+        if ($vereinId <= 0 || $contactId <= 0 || !preg_match('/^\d{4}-\d{2}$/', $monat)) {
+            return false;
+        }
+        $k = $this->punktspiel->kontaktMail($contactId);
+        if ($k['email'] === '') {
+            return false;
+        }
+        $d = $this->berichtDaten($vereinId, $monat);
+        $z = function (int $p): string {
+            return number_format($p, 0, ',', '.');
+        };
+        $e = function (int $p): string {
+            return number_format($p / 100, 2, ',', '.') . ' €';
+        };
+        $name = htmlspecialchars($d['name'], ENT_QUOTES, 'UTF-8');
+        $zeilen = '<li>In die Mannschaftskasse gesammelt im ' . $d['monat'] . ': <b>' . $z($d['punkteMonat']) . ' Punkte</b> von ' . $d['sammlerMonat'] . ' Mitgliedern</li>'
+            . ($d['rangliste'] && $d['platz'] > 0 ? '<li>Platz in der Monatswertung: <b>' . $d['platz'] . '</b> von ' . $d['vereine'] . ' Vereinen</li>' : '')
+            . '<li>Aktive Mitglieder: <b>' . $d['aktive'] . '</b>' . ($d['neu'] > 0 ? ' (' . $d['neu'] . ' neu im ' . $d['monat'] . ')' : '') . '</li>'
+            . '<li>Stand der Mannschaftskasse: <b>' . $z($d['kasse']) . ' Punkte</b> (= ' . $e($d['kasse']) . ')</li>';
+        if ($d['ziel']) {
+            $zeilen .= '<li>Sammelziel „' . htmlspecialchars((string)$d['ziel']['titel'], ENT_QUOTES, 'UTF-8') . '“: '
+                . ($d['fehlt'] > 0 ? 'es fehlen noch <b>' . $z($d['fehlt']) . ' Punkte</b>' : '<b>erreicht</b>') . '</li>';
+        }
+        if ($d['meilenstein']) {
+            $zeilen .= '<li>Nächster Meilenstein: noch <b>' . $d['meilenstein']['fehlen'] . ' aktive Mitglieder</b> bis zu ' . $z((int)$d['meilenstein']['bonus'])
+                . ' Bonuspunkten für die Mannschaftskasse</li>';
+        }
+        $wa = 'Unser Stand beim Sport39 Punktspiel im ' . $d['monat'] . ': ' . $z($d['kasse']) . ' Punkte in der Mannschaftskasse'
+            . ($d['rangliste'] && $d['platz'] > 0 ? ', Platz ' . $d['platz'] . ' in der Monatswertung' : '') . '. '
+            . ($d['ziel'] && $d['fehlt'] > 0 ? 'Bis zu unserem Ziel „' . (string)$d['ziel']['titel'] . '“ fehlen noch ' . $z($d['fehlt']) . ' Punkte. ' : '')
+            . 'Wer noch nicht dabei ist: kostenlos anmelden auf sport39.de/punktspiel, ' . $d['name'] . ' auswählen, und bei jedem Einkauf sammelt ihr für uns mit.';
+        return $this->mailSenden($k['email'], 'Punktspiel-Monatsbericht ' . $d['monat'] . ': ' . $d['name'],
+            $this->mailRahmen($k['vorname'], '<p>hier ist der Punktspiel-Bericht für <b>' . $name . '</b> für den ' . $d['monat'] . ':</p><ul>' . $zeilen . '</ul>'
+                . '<p><b>Text für eure Vereinsgruppe (einfach kopieren):</b></p><p style="background:#f3f4f6;padding:12px;border-radius:6px">'
+                . htmlspecialchars($wa, ENT_QUOTES, 'UTF-8') . '</p>'
+                . '<p>Die Mannschaftskasse siehst du jederzeit in deinem Kundenkonto auf sport39.de. Du bekommst diesen Bericht als Ansprechpartner deines Vereins; wenn du ihn nicht mehr möchtest, antworte kurz auf diese Mail.</p>'));
+    }
+
+    /** Alle Duelle aus dem Controllcenter. */
+    public function duellListe(): array
+    {
+        return (array)($this->vw()['duelle'] ?? []);
+    }
+
+    /** Stand eines Duells: Punkte beider Vereine im Zeitraum (Vereinsanteil und uebertragene Punkte, ohne Boni). */
+    public function duellStand(array $d): array
+    {
+        $von = strtotime((string)($d['von'] ?? '') . ' 00:00:00');
+        $bis = strtotime((string)($d['bis'] ?? '') . ' 23:59:59');
+        $out = [];
+        foreach (['a', 'b'] as $seite) {
+            $vid = (int)($d[$seite] ?? 0);
+            $sum = 0;
+            $sammler = [];
+            foreach ($this->vereinsbuchungen($vid) as $b) {
+                $t = strtotime((string)$b->createdAt);
+                if ($b->status !== 'frei' || !$t || $t < $von || $t > $bis || !in_array($b->art, ['verein', 'ueberlassen'], true)) {
+                    continue;
+                }
+                $sum += (int)$b->punkte;
+                if ($b->punkte > 0 && (int)$b->contactId > 0) {
+                    $sammler[(int)$b->contactId] = true;
+                }
+            }
+            $mitglieder = max(1, $this->aktive($vid), count($sammler));
+            $out[$seite] = ['id' => $vid, 'name' => (string)($d[$seite . 'Name'] ?? ''), 'punkte' => $sum, 'sammler' => count($sammler), 'mitglieder' => $mitglieder,
+                'wert' => (string)($d['wertung'] ?? 'gesamt') === 'mitglied' ? round($sum / $mitglieder, 1) : $sum];
+        }
+        return $out;
+    }
+
+    /** Duell eines Vereins fuer die Teamshop-Seite: laufend, in den naechsten 7 Tagen oder bis 14 Tage nach dem Ende. */
+    public function duellFuer(int $vereinId): array
+    {
+        $heute = date('Y-m-d');
+        $fertig = $this->lesen(self::DUELL_STAND);
+        foreach ($this->duellListe() as $d) {
+            if (empty($d['aktiv']) || ((int)($d['a'] ?? 0) !== $vereinId && (int)($d['b'] ?? 0) !== $vereinId)) {
+                continue;
+            }
+            if ($heute < date('Y-m-d', strtotime((string)$d['von'] . ' -7 days')) || $heute > date('Y-m-d', strtotime((string)$d['bis'] . ' +14 days'))) {
+                continue;
+            }
+            $f = (array)($fertig[(string)$d['id']] ?? []);
+            $st = $f ? ['a' => (array)$f['a'], 'b' => (array)$f['b']] : $this->duellStand($d);
+            $ich = (int)$d['a'] === $vereinId ? 'a' : 'b';
+            $er = $ich === 'a' ? 'b' : 'a';
+            return ['titel' => (string)($d['titel'] ?? ''), 'von' => (string)$d['von'], 'bis' => (string)$d['bis'], 'wertung' => (string)($d['wertung'] ?? 'gesamt'),
+                'bonus' => (int)($d['bonus'] ?? 0), 'laeuft' => $heute >= (string)$d['von'] && $heute <= (string)$d['bis'], 'vorbei' => $heute > (string)$d['bis'],
+                'ich' => $st[$ich], 'gegner' => $st[$er], 'sieger' => $f ? (int)($f['sieger'] ?? 0) : -1];
+        }
+        return [];
+    }
+
+    /** Taeglich: beendete Duelle (3 Tage Nachlauf fuer Rueckgaben) auswerten und den Bonus in die Mannschaftskasse des Siegers buchen. */
+    public function duellAbschluss(): int
+    {
+        $fertig = $this->lesen(self::DUELL_STAND);
+        $grenze = date('Y-m-d', strtotime('-3 days'));
+        $n = 0;
+        foreach ($this->duellListe() as $d) {
+            $id = (string)($d['id'] ?? '');
+            if ($id === '' || empty($d['aktiv']) || isset($fertig[$id]) || (string)($d['bis'] ?? '') === '' || (string)$d['bis'] >= $grenze) {
+                continue;
+            }
+            $st = $this->duellStand($d);
+            $bonus = max(0, (int)($d['bonus'] ?? 0));
+            $sieger = $st['a']['wert'] > $st['b']['wert'] ? [(int)$d['a']] : ($st['b']['wert'] > $st['a']['wert'] ? [(int)$d['b']] : [(int)$d['a'], (int)$d['b']]);
+            if ($st['a']['punkte'] <= 0 && $st['b']['punkte'] <= 0) {
+                $sieger = [];
+            }
+            $teil = $sieger ? (int)floor($bonus / count($sieger)) : 0;
+            foreach ($sieger as $vid) {
+                if ($teil > 0) {
+                    $this->book(['konto' => 'verein', 'contactId' => 0, 'vereinId' => $vid, 'art' => 'bonus', 'punkte' => $teil, 'status' => 'frei',
+                        'ref' => 'duell:' . $id, 'text' => 'Vereins-Duell gewonnen: ' . (string)($d['titel'] ?? '')]);
+                }
+                $this->vereinCacheLeeren($vid);
+            }
+            $fertig[$id] = ['am' => $this->now(), 'a' => $st['a'], 'b' => $st['b'], 'sieger' => count($sieger) === 1 ? $sieger[0] : 0, 'bonus' => $teil];
+            $this->vereinCacheLeeren((int)$d['a']);
+            $this->vereinCacheLeeren((int)$d['b']);
+            $n++;
+        }
+        if ($n > 0) {
+            $this->schreiben(self::DUELL_STAND, $fertig);
+            $this->schreiben('punktspiel/rangliste.json', []);
+        }
+        return $n;
+    }
+
+    /** Duelle mit aktuellem Stand fuers Controllcenter. */
+    public function duellUebersicht(): array
+    {
+        $fertig = $this->lesen(self::DUELL_STAND);
+        $out = [];
+        foreach ($this->duellListe() as $d) {
+            $f = (array)($fertig[(string)($d['id'] ?? '')] ?? []);
+            $d['stand'] = $f ? ['a' => $f['a'], 'b' => $f['b']] : $this->duellStand($d);
+            $d['fertig'] = $f ? ['am' => (string)$f['am'], 'sieger' => (int)$f['sieger'], 'bonus' => (int)$f['bonus']] : null;
+            $out[] = $d;
+        }
+        return $out;
+    }
 
     const MAIL_SCHLANGE = 'punktspiel/mail-warteschlange.json';
     const MAIL_STAND = 'punktspiel/mail-stand.json';
@@ -2765,13 +3175,20 @@ class PunkteService
             $geprueft++;
             $cid = (int)($x['cid'] ?? 0);
             $id = (string)($x['id'] ?? '');
+            $typ = (string)($x['t'] ?? '');
+            if ($typ === 'b') {
+                // Monatsbericht an den Ansprechpartner (kein Teilnehmerkonto noetig)
+                if ($this->berichtSenden((int)($x['vid'] ?? 0), $cid, (string)($x['monat'] ?? ''))) {
+                    $n++;
+                }
+                continue;
+            }
             $tn = $this->teilnehmer($cid);
             if (!$tn) {
                 $this->mailDiag['keinTeilnehmer']++;
                 continue;
             }
-            $typ = (string)($x['t'] ?? '');
-            $modus = $typ === 'c' ? $this->couponMail() : $this->zielMail();
+            $modus = $typ === 'c' ? $this->couponMail() : ($typ === 'e' ? $this->ersterKaufMail() : $this->zielMail());
             if ($modus === 'aus') {
                 $this->mailDiag['aus']++;
                 continue;
@@ -2785,6 +3202,10 @@ class PunkteService
                 $nur = $this->couponVereine($c);
                 if ($nur && !in_array((int)($tn['vereinId'] ?? 0), $nur, true)) {
                     $this->mailDiag['verein']++;
+                    continue;
+                }
+            } elseif ($typ === 'e') {
+                if ($this->hatKauf($cid)) {
                     continue;
                 }
             } elseif ($typ !== 'z' || (int)($tn['vereinId'] ?? 0) !== (int)($x['vid'] ?? 0)) {
@@ -2812,6 +3233,17 @@ class PunkteService
                         . '.</p>' . $konto . '<p style="color:#5b5f66;font-size:12px">Du bekommst diese Mail, weil du den Sport39-Newsletter abonniert hast. '
                         . 'Mit der Abmeldung vom Newsletter endet auch diese Benachrichtigung.</p>'));
                 $bereich = 'coupon';
+            } elseif ($typ === 'e') {
+                $p = $this->freieSumme($cid);
+                $verein = (int)($tn['vereinId'] ?? 0) > 0 ? (string)($tn['vereinName'] ?? '') : '';
+                $ok = $this->mailSenden($k['email'], $p > 0 ? 'Deine ' . $p . ' Punkte warten auf dich' : 'Dein Punktspiel-Konto wartet auf dich',
+                    $this->mailRahmen($k['vorname'], '<p>du bist seit ein paar Wochen beim Punktspiel dabei, hast aber noch nichts eingekauft.'
+                        . ($p > 0 ? ' Auf deinem Konto liegen schon <b>' . $p . ' Punkte</b>.' : '') . '</p><p>Mit jedem Einkauf – online oder im Laden mit deiner Punktspiel-Karte – sammelst du <b>'
+                        . $this->rate() . ' Punkte je Euro</b>' . ($verein !== '' && $this->vereinPct() > 0 ? ', und die Mannschaftskasse von <b>'
+                        . htmlspecialchars($verein, ENT_QUOTES, 'UTF-8') . '</b> bekommt bei jedem deiner Einkäufe einen Anteil dazu' : '') . '.</p>' . $konto
+                        . '<p style="color:#5b5f66;font-size:12px">Du bekommst diese Mail, weil du den Sport39-Newsletter abonniert hast. '
+                        . 'Mit der Abmeldung vom Newsletter endet auch diese Benachrichtigung.</p>'));
+                $bereich = 'erinnerung';
             } else {
                 $name = (string)($tn['vereinName'] ?? 'dein Verein');
                 $p = (int)($x['punkte'] ?? 0);
@@ -3213,10 +3645,10 @@ class PunkteService
             'willkommen' => 0, 'newsletter' => 0, 'stempel' => 0, 'werben' => 0, 'geburtstag' => 0, 'vereinlink' => 0, 'aktionSonst' => 0,
             'profil' => 0, 'abzeichen' => 0, 'veranstaltung' => 0,
             'korrektur' => 0, 'erstattung' => 0, 'verfall' => 0, 'eingeloestKunde' => 0, 'eingeloestKundeEuro' => 0,
-            'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'eingeloestVerein' => 0,
+            'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'eingeloestVerein' => 0, 'vereinBonus' => 0,
         ];
         $s = ['kundeFrei' => 0, 'kundeVorgemerkt' => 0, 'kundeCodesOffen' => 0, 'vereinAnteil' => 0, 'vereinUeberlassen' => 0, 'vereinEingeloest' => 0,
-            'teilnehmer' => 0, 'vereine' => 0];
+            'vereinBonus' => 0, 'teilnehmer' => 0, 'vereine' => 0];
         $kontakte = [];
         $vereine = [];
         foreach ($alle as $x) {
@@ -3241,6 +3673,10 @@ class PunkteService
                 } elseif ($x->art === 'einloesen') {
                     $s['vereinEingeloest'] += $p;
                     if ($im) { $b['eingeloestVerein'] += $p; }
+                } elseif ($x->art === 'bonus') {
+                    // Meilenstein, Duell, Vereinsbonus beim Werben
+                    $s['vereinBonus'] += $p;
+                    if ($im) { $b['vereinBonus'] += $p; }
                 }
                 continue;
             }
@@ -3320,9 +3756,9 @@ class PunkteService
         $s['teilnehmer'] = count($kontakte);
         $s['vereine'] = count(array_filter(array_keys($vereine)));
         $ausgegeben = $b['kaufOnline'] + $b['kaufLaden'] + $b['kaufUnbekannt'] + $b['willkommen'] + $b['newsletter'] + $b['stempel']
-            + $b['werben'] + $b['geburtstag'] + $b['vereinlink'] + $b['aktionSonst'] + $b['vereinAnteil']
+            + $b['werben'] + $b['geburtstag'] + $b['vereinlink'] + $b['aktionSonst'] + $b['vereinAnteil'] + $b['vereinBonus']
             + $b['profil'] + $b['abzeichen'] + $b['veranstaltung'];
-        $kasse = $s['vereinAnteil'] + $s['vereinUeberlassen'] + $s['vereinEingeloest'];
+        $kasse = $s['vereinAnteil'] + $s['vereinUeberlassen'] + $s['vereinEingeloest'] + $s['vereinBonus'];
         $verpflichtung = max(0, $s['kundeFrei']) + max(0, $s['kundeCodesOffen']) + max(0, $kasse);
         return ['monat' => $monat, 'erstellt' => date('d.m.Y H:i'), 'bewegung' => $b, 'bestand' => $s, 'ausgegeben' => $ausgegeben,
             'kasse' => $kasse, 'verpflichtung' => $verpflichtung, 'moeglich' => max(0, $s['kundeVorgemerkt'])];
@@ -3363,6 +3799,7 @@ class PunkteService
             $this->zeile($z, 'Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
         }
         $this->zeile($z, 'Vergeben im Monat', 'Vereinsanteil (Mannschaftskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
+        $this->zeile($z, 'Vergeben im Monat', 'Vereinsbonus (Meilensteine, Duell, Werben)', $b['vereinBonus']);
         $this->zeile($z, 'Vergeben im Monat', 'SUMME vergeben', $a['ausgegeben']);
         $this->zeile($z, 'Abzüge im Monat', 'Retouren / Gutschriften', $b['erstattung']);
         $this->zeile($z, 'Abzüge im Monat', 'Verfall', $b['verfall']);
@@ -3373,7 +3810,7 @@ class PunkteService
         $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte freigeschaltet (einlösbar)', $s['kundeFrei']);
         $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte vorgemerkt (noch nicht frei, Rückgaberecht)', $s['kundeVorgemerkt'], 'werden nach 30 Tagen frei, wenn nichts zurückkommt');
         $this->zeile($z, 'Bestand am Monatsende', 'Offene Einlöse-Codes (erzeugt, noch nicht genutzt)', $s['kundeCodesOffen'], 'schon vom Punktestand abgezogen');
-        $this->zeile($z, 'Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest']);
+        $this->zeile($z, 'Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest'] . ' + Bonus ' . $s['vereinBonus']);
         $this->zeile($z, 'Bestand am Monatsende', 'OFFENE VERPFLICHTUNG (freigeschaltet + offene Codes + Kassen)', $a['verpflichtung'], 'Grundlage Rückstellung');
         $this->zeile($z, 'Bestand am Monatsende', 'zusätzlich möglich (vorgemerkt)', $a['moeglich'], '');
         $this->zeile($z, 'Info', 'Teilnehmende mit Buchungen', $s['teilnehmer'], 'Anzahl, keine Punkte');

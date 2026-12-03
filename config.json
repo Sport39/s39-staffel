@@ -714,6 +714,46 @@
             "defaultValue": "newsletter"
           }
         },
+        "pkMeilensteine": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Meilensteine je Verein 'aktive Mitglieder:Bonuspunkte' (z. B. 25:2500,50:5000,100:10000; leer = aus)",
+          "options": {
+            "defaultValue": "25:2500,50:5000,100:10000"
+          }
+        },
+        "pkWerbenVerein": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Bonus fuer die Mannschaftskasse, wenn ein Mitglied ein neues Mitglied desselben Vereins wirbt (0 = aus)",
+          "options": {
+            "defaultValue": "100"
+          }
+        },
+        "pkErsterKaufMail": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Erinnerung, wenn nach der Anmeldung noch kein Einkauf kam (aus | newsletter = nur mit bestaetigtem Newsletter)",
+          "options": {
+            "defaultValue": "newsletter"
+          }
+        },
+        "pkErsterKaufTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Erinnerung 'noch kein Einkauf' nach so vielen Tagen",
+          "options": {
+            "defaultValue": "30"
+          }
+        },
+        "pkVereinBericht": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Monatsbericht per Mail an die Ansprechpartner der Vereine (an | aus)",
+          "options": {
+            "defaultValue": "an"
+          }
+        },
         "pkZusatzMaxProzent": {
           "type": "text",
           "required": false,
