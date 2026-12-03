@@ -658,6 +658,22 @@
             "defaultValue": "30"
           }
         },
+        "pkWerbenMin": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Freunde werben – Mindest-Warenwert des ersten Einkaufs nach Retouren (Euro)",
+          "options": {
+            "defaultValue": "20"
+          }
+        },
+        "pkWerbenMax": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Freunde werben – höchstens so viele Werber-Gutschriften je Kunde und Jahr (0 = unbegrenzt)",
+          "options": {
+            "defaultValue": "20"
+          }
+        },
         "pkFreiTage": {
           "type": "text",
           "required": false,

@@ -83,6 +83,10 @@ class PunkteService
     private function profilPunkte(): int { return max(0, (int)$this->cfg('pkProfil', 100)); }
     private function werbenPunkte(): int { return max(0, (int)$this->cfg('pkWerben', 100)); }
     private function werbenNeuTage(): int { return max(0, (int)$this->cfg('pkWerbenNeuTage', 30)); }
+    /** Freunde werben: Mindest-Warenwert (nach Retouren) des ersten Einkaufs des Geworbenen. */
+    private function werbenMin(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkWerbenMin', 20))); }
+    /** Freunde werben: hoechstens so viele Werbe-Gutschriften je Werber und Kalenderjahr (0 = unbegrenzt). */
+    private function werbenMax(): int { return max(0, (int)$this->cfg('pkWerbenMax', 20)); }
     private $abholCache = [];
     private function releaseDays(): int { return max(0, (int)$this->cfg('pkFreiTage', 30)); }
     private function vereinPct(): float { return max(0.0, (float)str_replace(',', '.', (string)$this->cfg('pkVereinProzent', 2))); }
@@ -549,10 +553,12 @@ class PunkteService
         $voll = [$jetzt => 0, $jetzt - 1 => 0];
         $belohnt = [$jetzt => 0, $jetzt - 1 => 0];
         $offen = 0;
-        foreach ($this->buchungen($contactId) as $b) {
+        $list = $this->buchungen($contactId);
+        foreach ($list as $b) {
             $t = strtotime((string)$b->createdAt);
             $sa = $t ? $this->saison($t) : $jetzt;
-            if ($b->art === 'kauf' && (float)$b->betrag >= $this->stempelMin() && $b->punkte > 0 && isset($voll[$sa])) {
+            if ($b->art === 'kauf' && $b->punkte > 0 && isset($voll[$sa]) && (float)$b->betrag >= $this->stempelMin()
+                && $this->netto($b, $list) >= $this->stempelMin()) {
                 if ($b->status === 'frei') {
                     $voll[$sa]++;
                 } elseif ($b->status === 'vorgemerkt' && $sa === $jetzt) {
@@ -738,7 +744,28 @@ class PunkteService
         return $val;
     }
 
-    /** Gutschrift zu einem Auftrag: Punkte anteilig abziehen (hoechstens die Punkte des Auftrags). */
+    /**
+     * Warenwert eines Kaufs nach Retouren: urspruenglicher Warenwert minus erstattete Warenwerte
+     * (Gutschriften mit ref "erstattung:<id>").
+     * @param PunkteBuchung[]|null $list
+     */
+    private function netto(PunkteBuchung $kauf, array $list = null): float
+    {
+        $list = $list ?? $this->buchungen((int)$kauf->contactId);
+        $w = (float)$kauf->betrag;
+        foreach ($list as $b) {
+            if ($b->art === 'erstattung' && (int)$b->orderId === (int)$kauf->orderId && strpos((string)$b->ref, 'erstattung:') === 0) {
+                $w -= (float)$b->betrag;
+            }
+        }
+        return max(0.0, round($w, 2));
+    }
+
+    /**
+     * Gutschrift zu einem Auftrag: Punkte anteilig abziehen, inklusive Aktions-, Coupon- und Abholpunkten
+     * (Anteil = erstatteter Warenwert / Warenwert des Auftrags, hoechstens die Punkte des Auftrags).
+     * Ist der Kauf schon freigeschaltet, wird auch der Anteil der Mannschaftskasse anteilig zurueckgebucht.
+     */
     private function onCreditNote(array $o): array
     {
         // Gutschrift -> (Retoure ->) Auftrag: bis zum Auftrag (Typ 1) hochgehen
@@ -765,27 +792,46 @@ class PunkteService
             return ['skip' => 'schon gebucht'];
         }
         $wert = $this->warenwert($o);
-        $abzug = (int)floor($wert) * $this->rate();
+        $gesamt = $this->warenwert($po);
+        $anteil = $gesamt > 0 ? min(1.0, $wert / $gesamt) : 1.0;
+        // bereits abgezogen: Abzuege von vorgemerkten Punkten (Merker, Status storniert) + Abzuege von freien Punkten
+        $vorher = 0;
         $bisher = 0;
         foreach ($this->buchungen($cid) as $b) {
-            if ($b->art === 'erstattung' && $b->orderId === $parent && $b->status !== 'storniert' && $b->punkte < 0) {
-                $bisher += -$b->punkte;
+            if ($b->art !== 'erstattung' || $b->orderId !== $parent || $b->punkte >= 0 || strpos((string)$b->ref, 'erstattung:') !== 0) {
+                continue;
+            }
+            $bisher += -$b->punkte;
+            if ($b->status === 'storniert') {
+                $vorher += -$b->punkte;
             }
         }
-        $orig = (int)round($kauf->betrag) * $this->rate();
-        $abzug = max(0, min($abzug, $orig - $bisher));
+        $orig = (int)$kauf->punkte + $vorher; // Punkte des Kaufs vor allen Abzuegen
+        $abzug = max(0, min((int)round($orig * $anteil), $orig - $bisher));
         if ($abzug <= 0) {
-            return ['skip' => 'nichts abzuziehen'];
+            $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => 0, 'status' => 'storniert', 'orderId' => $parent,
+                'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung ' . (int)$o['id'] . ' (keine Punkte mehr abzuziehen)']);
+            return ['skip' => 'nichts abzuziehen', 'einloesenZurueck' => $zurueck];
         }
         if ($kauf->status === 'vorgemerkt') {
             $kauf->punkte = max(0, $kauf->punkte - $abzug);
             $kauf->text = trim($kauf->text . ' – Erstattung ' . (int)$o['id'] . ': -' . $abzug);
             $this->update($kauf);
-            $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => 0, 'status' => 'storniert', 'orderId' => $parent,
+            // Merker mit dem Abzug (Status storniert: zaehlt in keinem Punktestand)
+            $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'storniert', 'orderId' => $parent,
                 'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung ' . (int)$o['id'] . ' (von vorgemerkten Punkten abgezogen: ' . $abzug . ')']);
         } else {
             $this->book(['contactId' => $cid, 'art' => 'erstattung', 'punkte' => -$abzug, 'status' => 'frei', 'orderId' => $parent,
                 'ref' => $ref, 'betrag' => $wert, 'text' => 'Erstattung zu Einkauf ' . $parent]);
+            $va = $this->findRef($cid, 'verein:' . $parent, 'verein');
+            if ($va !== null && $va->status === 'frei' && $va->punkte > 0) {
+                $vref = 'verein-erstattung:' . (int)$o['id'];
+                $vp = (int)round($va->punkte * $anteil);
+                if ($vp > 0 && $this->findRef($cid, $vref, 'verein') === null) {
+                    $this->book(['konto' => 'verein', 'contactId' => $cid, 'vereinId' => (int)$va->vereinId, 'art' => 'verein', 'punkte' => -$vp,
+                        'status' => 'frei', 'orderId' => $parent, 'ref' => $vref, 'text' => 'Mannschaftskasse: Rückgabe zu Einkauf ' . $parent]);
+                }
+            }
         }
         return ['ok' => true, 'contact' => $cid, 'abzug' => $abzug, 'einloesenZurueck' => $zurueck];
     }
@@ -908,8 +954,13 @@ class PunkteService
             $this->update($b);
             $n++;
             $this->vereinsanteil($b);
-            $this->werbenPruefen($contactId);
-            $this->vereinLinkPruefen($contactId);
+            $netto = $this->netto($b);
+            if ($b->punkte > 0 && $netto > 0) {
+                $this->vereinLinkPruefen($contactId);
+                if ($netto >= $this->werbenMin()) {
+                    $this->werbenPruefen($contactId);
+                }
+            }
         }
         if ($n > 0) {
             $this->autoUeberlassen($contactId);
@@ -947,6 +998,25 @@ class PunkteService
         }
         $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
             'ref' => 'geworben', 'text' => 'Willkommensbonus: von einem Freund geworben']);
+        $jahr = 0;
+        foreach ($this->buchungen($werber) as $x) {
+            if (strpos((string)$x->ref, 'werben:') === 0 && $x->punkte > 0 && substr((string)$x->createdAt, 0, 4) === date('Y')) {
+                $jahr++;
+            }
+        }
+        if ($this->werbenMax() > 0 && $jahr >= $this->werbenMax()) {
+            $this->getLogger('S39Staffel')->info('S39Staffel: Freunde werben, Jahresgrenze des Werbers erreicht', ['kontakt' => $contactId, 'werber' => $werber]);
+            $a = $this->lesen(self::AUFF);
+            $f = is_array($a['faelle'] ?? null) ? $a['faelle'] : [];
+            $k = 'werben-' . $werber . '-' . date('Y');
+            if (!isset($f[$k])) {
+                $f[$k] = ['contactId' => $werber, 'art' => 'werben', 'am' => $this->now(), 'gemeldet' => '',
+                    'text' => 'Freunde werben: Jahresgrenze von ' . $this->werbenMax() . ' Werbungen erreicht, weitere Geworbene ohne Werber-Punkte (zuletzt Kontakt ' . $contactId . ').'];
+                $a['faelle'] = $f;
+                $this->schreiben(self::AUFF, $a);
+            }
+            return;
+        }
         if ($this->findRef($werber, 'werben:' . $contactId) === null) {
             $this->book(['contactId' => $werber, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
                 'ref' => 'werben:' . $contactId, 'text' => 'Freund geworben: erster Einkauf freigeschaltet']);
@@ -961,7 +1031,7 @@ class PunkteService
         }
         $basis = (int)$kauf->punkte;
         if ((float)$kauf->betrag > 0) {
-            $basis = min($basis, (int)floor((float)$kauf->betrag) * $this->rate()); // ohne Aktions-/Abholpunkte
+            $basis = min($basis, (int)floor($this->netto($kauf)) * $this->rate()); // ohne Aktions-/Abholpunkte, nach Retouren
         }
         $p = (int)round($basis * $this->vereinPct() / 100);
         if ($p <= 0) {
@@ -1076,7 +1146,7 @@ class PunkteService
             if ($b->art === 'einloesen' && $b->status === 'frei' && $b->freiAb !== '' && $b->orderId === 0) {
                 $codes[] = ['code' => substr($b->ref, 5), 'euro' => (int)$b->betrag, 'bis' => $b->freiAb];
             }
-            if (count($verlauf) < 50 && !($b->art === 'erstattung' && $b->punkte === 0) && !($b->art === 'einloesen' && $b->status === 'storniert')) {
+            if (count($verlauf) < 50 && !($b->art === 'erstattung' && ($b->punkte === 0 || $b->status === 'storniert')) && !($b->art === 'einloesen' && $b->status === 'storniert')) {
                 $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status,
                     'text' => $b->text, 'orderId' => $b->orderId, 'freiAb' => $b->freiAb];
             }
@@ -2885,7 +2955,7 @@ class PunkteService
         $hat = [];
         foreach ($list as $b) {
             $r = (string)$b->ref;
-            if ($b->art === 'kauf' && $b->status === 'frei') {
+            if ($b->art === 'kauf' && $b->status === 'frei' && $b->punkte > 0 && $this->netto($b, $list) > 0) {
                 $n['kaeufe']++;
             } elseif ($b->status !== 'storniert' && strpos($r, 'veranstaltung:') === 0) {
                 $n['veranstaltung']++;
