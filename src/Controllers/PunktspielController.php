@@ -88,6 +88,11 @@ class PunktspielController extends Controller
             if (!($c instanceof Contact)) {
                 return $response->json(['angemeldetImShop' => false]);
             }
+            if ((string)$request->get('kurz', '') === '1') {
+                // Nur Teilnahme und Punkte je Euro (Artikelseite, Teamshop): ohne Pruefungen, schnell
+                return $response->json(['angemeldetImShop' => true, 'teilnehmer' => !empty($punkte->teilnehmer((int)$c->id)),
+                    'proEuro' => $punkte->proEuro()]);
+            }
             $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
             return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name],
                 $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1')));
@@ -148,7 +153,8 @@ class PunktspielController extends Controller
                     }
                 }
             }
-            return $response->json(['aktionen' => $liste, 'je' => (object)$je]);
+            // keine: gerade gar keine Aktion aktiv -> der Shop fragt dann eine Weile nicht mehr je Artikel nach
+            return $response->json(['aktionen' => $liste, 'je' => (object)$je, 'keine' => !$aktiv]);
         } catch (\Throwable $e) {
             return $response->json(['aktionen' => [], 'je' => (object)[], 'error' => $e->getMessage()]);
         }
