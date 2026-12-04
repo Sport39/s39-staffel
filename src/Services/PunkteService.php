@@ -2588,6 +2588,8 @@ class PunkteService
                     $diag['treffer']++;
                     $diag['felder'] = implode(',', array_slice(array_keys($a), 0, 20));
                     $diag['wert'] = substr((string)json_encode($a['confirmedTimestamp'] ?? null), 0, 30);
+                    $diag['eintraege'] = trim((string)($diag['eintraege'] ?? '') . ' | Liste ' . (int)($a['folderId'] ?? 0) . ', angemeldet '
+                        . substr((string)json_encode($a['timestamp'] ?? null), 0, 24) . ', bestaetigt ' . substr((string)json_encode($a['confirmedTimestamp'] ?? null), 0, 24), ' |');
                     // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
                     $t = trim((string)($a['confirmedTimestamp'] ?? ''));
                     $zahl = (int)$t;
