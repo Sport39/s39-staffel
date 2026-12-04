@@ -581,7 +581,7 @@
         "pkVereinKontakte": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Ansprechpartner, die die Mannschaftskasse einlösen dürfen (VereinsID:KontaktID, Komma-getrennt)",
+          "label": "Punktspiel: Ansprechpartner, die die Vereinskasse einlösen dürfen (VereinsID:KontaktID, Komma-getrennt)",
           "options": {
             "defaultValue": ""
           }
@@ -589,7 +589,7 @@
         "pkVereinVorlage": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Gutschein-Kampagne als Vorlage für Codes aus der Mannschaftskasse (ID, leer = Einlösen aus)",
+          "label": "Punktspiel: Gutschein-Kampagne als Vorlage für Codes aus der Vereinskasse (ID, leer = Einlösen aus)",
           "options": {
             "defaultValue": ""
           }
@@ -597,7 +597,7 @@
         "pkVereinMin": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Mannschaftskasse einlösbar ab Punkten",
+          "label": "Punktspiel: Vereinskasse einlösbar ab Punkten",
           "options": {
             "defaultValue": "2500"
           }
@@ -605,7 +605,7 @@
         "pkVereinCodeTage": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Gültigkeit eines Codes aus der Mannschaftskasse in Tagen",
+          "label": "Punktspiel: Gültigkeit eines Codes aus der Vereinskasse in Tagen",
           "options": {
             "defaultValue": "180"
           }
@@ -725,7 +725,7 @@
         "pkWerbenVerein": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Bonus fuer die Mannschaftskasse, wenn ein Mitglied ein neues Mitglied desselben Vereins wirbt (0 = aus)",
+          "label": "Punktspiel: Bonus fuer die Vereinskasse, wenn ein Mitglied ein neues Mitglied desselben Vereins wirbt (0 = aus)",
           "options": {
             "defaultValue": "100"
           }
@@ -773,7 +773,7 @@
         "pkVereinProzent": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Anteil Mannschaftskasse in Prozent",
+          "label": "Punktspiel: Anteil Vereinskasse in Prozent",
           "options": {
             "defaultValue": "2"
           }

@@ -116,7 +116,7 @@ class PunktspielController extends Controller
             $st = array_merge(['angemeldetImShop' => true], $service->status((int)$c->id, (int)$c->classId));
             $kt = null;
             if (empty($st['angemeldet']) || empty($st['privat'])) {
-                // Vereinskonto (Ansprechpartner): Mannschaftskasse auch ohne Teilnahme
+                // Vereinskonto (Ansprechpartner): Vereinskasse auch ohne Teilnahme
                 $kasse = $punkte->kasse((int)$c->id);
                 if ($kasse) {
                     $kt = ['angemeldetImShop' => true, 'teilnehmer' => false, 'kasse' => $kasse];
@@ -333,7 +333,7 @@ class PunktspielController extends Controller
         }
     }
 
-    /** POST /rest/s39staffel/punktspiel/ueberlassen {punkte}  Punkte an die Mannschaftskasse (0 = alle) */
+    /** POST /rest/s39staffel/punktspiel/ueberlassen {punkte}  Punkte an die Vereinskasse (0 = alle) */
     /** POST /rest/s39staffel/punktspiel/profil {sport: "Handball,Laufen", schuh, oben, hose} */
     public function profil(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service)
     {
@@ -402,7 +402,7 @@ class PunktspielController extends Controller
         }
     }
 
-    /** POST /rest/s39staffel/punktspiel/verein/einloesen {verein, euro}  Mannschaftskasse einloesen (nur Ansprechpartner) */
+    /** POST /rest/s39staffel/punktspiel/verein/einloesen {verein, euro}  Vereinskasse einloesen (nur Ansprechpartner) */
     public function vereinEinloesen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
     {
         try {

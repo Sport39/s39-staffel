@@ -794,7 +794,7 @@ class PunktspielService
         return false;
     }
 
-    /** Automatisch alle Punkte an die Mannschaftskasse (an/aus). */
+    /** Automatisch alle Punkte an die Vereinskasse (an/aus). */
     public function setzeAuto(int $contactId, bool $an): bool
     {
         $s = $this->load($this->key($contactId));

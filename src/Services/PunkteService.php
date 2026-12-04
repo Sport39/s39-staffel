@@ -819,7 +819,7 @@ class PunkteService
     /**
      * Gutschrift zu einem Auftrag: Punkte anteilig abziehen, inklusive Aktions-, Coupon- und Abholpunkten
      * (Anteil = erstatteter Warenwert / Warenwert des Auftrags, hoechstens die Punkte des Auftrags).
-     * Ist der Kauf schon freigeschaltet, wird auch der Anteil der Mannschaftskasse anteilig zurueckgebucht.
+     * Ist der Kauf schon freigeschaltet, wird auch der Anteil der Vereinskasse anteilig zurueckgebucht.
      */
     private function onCreditNote(array $o): array
     {
@@ -889,7 +889,7 @@ class PunkteService
                 $vp = (int)round($va->punkte * $anteil);
                 if ($vp > 0 && $this->findRef($cid, $vref, 'verein') === null) {
                     $this->book(['konto' => 'verein', 'contactId' => $cid, 'vereinId' => (int)$va->vereinId, 'art' => 'verein', 'punkte' => -$vp,
-                        'status' => 'frei', 'orderId' => $parent, 'ref' => $vref, 'text' => 'Mannschaftskasse: Rückgabe zu Einkauf ' . $parent]);
+                        'status' => 'frei', 'orderId' => $parent, 'ref' => $vref, 'text' => 'Vereinskasse: Rückgabe zu Einkauf ' . $parent]);
                 }
             }
         }
@@ -1204,7 +1204,7 @@ class PunkteService
         if ($this->findRef($werber, 'werben:' . $contactId) === null) {
             $this->book(['contactId' => $werber, 'art' => 'aktion', 'punkte' => $this->werbenPunkte(), 'status' => 'frei',
                 'ref' => 'werben:' . $contactId, 'text' => 'Freund geworben: erster Einkauf freigeschaltet']);
-            // gleicher Partnerverein: kleiner Bonus fuer die Mannschaftskasse
+            // gleicher Partnerverein: kleiner Bonus fuer die Vereinskasse
             $vid = (int)($tn['vereinId'] ?? 0);
             $wt = $this->teilnehmer($werber);
             if ($vid > 0 && $this->werbenVerein() > 0 && (int)($wt['vereinId'] ?? 0) === $vid
@@ -1235,7 +1235,7 @@ class PunkteService
             return;
         }
         $this->book(['konto' => 'verein', 'contactId' => (int)$kauf->contactId, 'vereinId' => $vid, 'art' => 'verein', 'punkte' => $p,
-            'status' => 'frei', 'orderId' => (int)$kauf->orderId, 'ref' => $ref, 'text' => 'Mannschaftskasse aus Einkauf ' . $kauf->orderId]);
+            'status' => 'frei', 'orderId' => (int)$kauf->orderId, 'ref' => $ref, 'text' => 'Vereinskasse aus Einkauf ' . $kauf->orderId]);
     }
 
     /** Verfall: keine Einkaeufe seit X Monaten -> freie Punkte verfallen. */
@@ -1280,7 +1280,7 @@ class PunkteService
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
-            // Vereinskonto (Ansprechpartner): Mannschaftskasse auch ohne Teilnahme
+            // Vereinskonto (Ansprechpartner): Vereinskasse auch ohne Teilnahme
             return ['teilnehmer' => false, 'kasse' => $this->kasse($contactId)];
         }
         // Pruefungen (Auftraege nachholen, Storno, Freischalten, Verfall, Codes, Lauf) hoechstens alle 10 Minuten je Kunde
@@ -1347,7 +1347,7 @@ class PunkteService
             }
             if (count($verlauf) < 50 && !($b->art === 'erstattung' && ($b->punkte === 0 || $b->status === 'storniert')) && !($b->art === 'einloesen' && $b->status === 'storniert')) {
                 $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status,
-                    'text' => $b->text, 'orderId' => $b->orderId, 'freiAb' => $b->freiAb];
+                    'text' => str_replace('Mannschafts' . 'kasse', 'Vereinskasse', (string)$b->text), 'orderId' => $b->orderId, 'freiAb' => $b->freiAb];
             }
         }
         if ($last === 0 && !empty($tn['seit'])) {
@@ -1409,7 +1409,7 @@ class PunkteService
         return $out;
     }
 
-    /** Alle Buchungen der Mannschaftskassen (optional eines Vereins). @return PunkteBuchung[] */
+    /** Alle Buchungen der Vereinskassen (optional eines Vereins). @return PunkteBuchung[] */
     private function vereinsbuchungen(int $vereinId = 0): array
     {
         try {
@@ -1460,7 +1460,7 @@ class PunkteService
         return [];
     }
 
-    /** Stand einer Mannschaftskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
+    /** Stand einer Vereinskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
     public function vereinStand(int $vereinId, array $list = null): array
     {
         $list = $list === null ? $this->vereinsbuchungen($vereinId) : $list;
@@ -1719,8 +1719,8 @@ class PunkteService
         return (string)$this->cfg('pkPreisSaison', 'Trikotsatz');
     }
 
-    /** Punkte an die Mannschaftskasse uebertragen. $menge <= 0: alle freien Punkte. */
-    /** Kleinste Menge, die an die Mannschaftskasse uebertragen werden kann. */
+    /** Punkte an die Vereinskasse uebertragen. $menge <= 0: alle freien Punkte. */
+    /** Kleinste Menge, die an die Vereinskasse uebertragen werden kann. */
     const UEBERTRAG_MIN = 250;
 
     public function ueberlassen(int $contactId, int $menge, bool $auto = false): array
@@ -1750,7 +1750,7 @@ class PunkteService
         $ref = 'ueb:' . time() . ':' . $menge;
         $name = (string)($tn['vereinName'] ?? 'deinen Verein');
         $this->book(['contactId' => $contactId, 'art' => 'ueberlassen', 'punkte' => -$menge, 'status' => 'frei', 'ref' => $ref,
-            'text' => 'An die Mannschaftskasse von ' . $name]);
+            'text' => 'An die Vereinskasse von ' . $name]);
         if ($this->freieSumme($contactId) < 0) {
             // gleichzeitige Anfrage: eigene Abbuchung zuruecknehmen
             $x = $this->findRef($contactId, $ref);
@@ -1807,7 +1807,7 @@ class PunkteService
         return $out;
     }
 
-    /** Mannschaftskasse fuer den Vereins-Ansprechpartner: Stand, offene Codes. */
+    /** Vereinskasse fuer den Vereins-Ansprechpartner: Stand, offene Codes. */
     public function kasse(int $contactId): array
     {
         $out = [];
@@ -1849,14 +1849,14 @@ class PunkteService
         return $out;
     }
 
-    /** Mannschaftskasse einloesen (nur Ansprechpartner): Code fuer die naechste Vereinsbestellung. */
+    /** Vereinskasse einloesen (nur Ansprechpartner): Code fuer die naechste Vereinsbestellung. */
     public function vereinEinloesen(int $contactId, int $vereinId, int $euro): array
     {
         if (!in_array($vereinId, $this->vertritt($contactId), true)) {
             return ['fehler' => 'Das darf nur der Ansprechpartner des Vereins.'];
         }
         if ($this->vereinVorlage() <= 0) {
-            return ['fehler' => 'Das Einlösen der Mannschaftskasse ist noch nicht eingerichtet.'];
+            return ['fehler' => 'Das Einlösen der Vereinskasse ist noch nicht eingerichtet.'];
         }
         if ($euro < self::SCHRITT || $euro % self::SCHRITT !== 0) {
             return ['fehler' => 'Eingelöst wird in Schritten von 5 €.'];
@@ -1890,7 +1890,7 @@ class PunkteService
             return ['fehler' => 'Das Einlösen hat nicht geklappt. Bitte versuch es noch einmal.', 'info' => $fehler];
         }
         $this->book(['konto' => 'verein', 'contactId' => $contactId, 'vereinId' => $vereinId, 'art' => 'einloesen', 'punkte' => -$euro * 100,
-            'status' => 'frei', 'ref' => 'vcode:' . $code, 'betrag' => $euro, 'freiAb' => $bis, 'text' => 'Mannschaftskasse eingelöst: ' . $euro . ' € (Code ' . $code . ')']);
+            'status' => 'frei', 'ref' => 'vcode:' . $code, 'betrag' => $euro, 'freiAb' => $bis, 'text' => 'Vereinskasse eingelöst: ' . $euro . ' € (Code ' . $code . ')']);
         $this->schreiben('punktspiel/rangliste.json', []);
         return ['ok' => true, 'code' => $code, 'euro' => $euro, 'bis' => $bis];
     }
@@ -1946,7 +1946,7 @@ class PunkteService
                         $data[$k] = $t[$k];
                     }
                 }
-                $data['name'] = 'Punktspiel Mannschaftskasse ' . $euro . ' €';
+                $data['name'] = 'Punktspiel Vereinskasse ' . $euro . ' €';
                 $data['value'] = $euro;
                 $data['minOrderValue'] = $euro;
                 $c = $this->arr($repo->create($data));
@@ -2647,7 +2647,7 @@ class PunkteService
         return (string)$this->cfg('pkErsterKaufMail', 'newsletter') === 'newsletter' ? 'newsletter' : 'aus';
     }
 
-    /** Meilensteine aus pkMeilensteine "25:2500,50:5000": aktive Mitglieder => Bonuspunkte fuer die Mannschaftskasse. */
+    /** Meilensteine aus pkMeilensteine "25:2500,50:5000": aktive Mitglieder => Bonuspunkte fuer die Vereinskasse. */
     public function meilensteine(): array
     {
         $paare = [];
@@ -2895,19 +2895,19 @@ class PunkteService
         }
         $d = $this->berichtDaten($vereinId, $monat);
         $name = htmlspecialchars($d['name'], ENT_QUOTES, 'UTF-8');
-        $zeilen = '<li>In die Mannschaftskasse gesammelt im ' . $d['monat'] . ': <b>' . $this->zahlText($d['punkteMonat']) . ' Punkte</b> von ' . $d['sammlerMonat'] . ' Mitgliedern</li>'
+        $zeilen = '<li>In die Vereinskasse gesammelt im ' . $d['monat'] . ': <b>' . $this->zahlText($d['punkteMonat']) . ' Punkte</b> von ' . $d['sammlerMonat'] . ' Mitgliedern</li>'
             . ($d['rangliste'] && $d['platz'] > 0 ? '<li>Platz in der Monatswertung: <b>' . $d['platz'] . '</b> von ' . $d['vereine'] . ' Vereinen</li>' : '')
             . '<li>Aktive Mitglieder: <b>' . $d['aktive'] . '</b>' . ($d['neu'] > 0 ? ' (' . $d['neu'] . ' neu im ' . $d['monat'] . ')' : '') . '</li>'
-            . '<li>Stand der Mannschaftskasse: <b>' . $this->zahlText($d['kasse']) . ' Punkte</b> (= ' . $this->euroText($d['kasse']) . ')</li>';
+            . '<li>Stand der Vereinskasse: <b>' . $this->zahlText($d['kasse']) . ' Punkte</b> (= ' . $this->euroText($d['kasse']) . ')</li>';
         if ($d['ziel']) {
             $zeilen .= '<li>Sammelziel „' . htmlspecialchars((string)$d['ziel']['titel'], ENT_QUOTES, 'UTF-8') . '“: '
                 . ($d['fehlt'] > 0 ? 'es fehlen noch <b>' . $this->zahlText($d['fehlt']) . ' Punkte</b>' : '<b>erreicht</b>') . '</li>';
         }
         if ($d['meilenstein']) {
             $zeilen .= '<li>Nächster Meilenstein: noch <b>' . $d['meilenstein']['fehlen'] . ' aktive Mitglieder</b> bis zu ' . $this->zahlText((int)$d['meilenstein']['bonus'])
-                . ' Bonuspunkten für die Mannschaftskasse</li>';
+                . ' Bonuspunkten für die Vereinskasse</li>';
         }
-        $wa = 'Unser Stand beim Sport39 Punktspiel im ' . $d['monat'] . ': ' . $this->zahlText($d['kasse']) . ' Punkte in der Mannschaftskasse'
+        $wa = 'Unser Stand beim Sport39 Punktspiel im ' . $d['monat'] . ': ' . $this->zahlText($d['kasse']) . ' Punkte in der Vereinskasse'
             . ($d['rangliste'] && $d['platz'] > 0 ? ', Platz ' . $d['platz'] . ' in der Monatswertung' : '') . '. '
             . ($d['ziel'] && $d['fehlt'] > 0 ? 'Bis zu unserem Ziel „' . (string)$d['ziel']['titel'] . '“ fehlen noch ' . $this->zahlText($d['fehlt']) . ' Punkte. ' : '')
             . 'Wer noch nicht dabei ist: kostenlos anmelden auf sport39.de/punktspiel, ' . $d['name'] . ' auswählen, und bei jedem Einkauf sammelt ihr für uns mit.';
@@ -2915,7 +2915,7 @@ class PunkteService
             $this->mailRahmen($k['vorname'], '<p>hier ist der Punktspiel-Bericht für <b>' . $name . '</b> für den ' . $d['monat'] . ':</p><ul>' . $zeilen . '</ul>'
                 . '<p><b>Text für eure Vereinsgruppe (einfach kopieren):</b></p><p style="background:#f3f4f6;padding:12px;border-radius:6px">'
                 . htmlspecialchars($wa, ENT_QUOTES, 'UTF-8') . '</p>'
-                . '<p>Die Mannschaftskasse siehst du jederzeit in deinem Kundenkonto auf sport39.de. Du bekommst diesen Bericht als Ansprechpartner deines Vereins; wenn du ihn nicht mehr möchtest, antworte kurz auf diese Mail.</p>'));
+                . '<p>Die Vereinskasse siehst du jederzeit in deinem Kundenkonto auf sport39.de. Du bekommst diesen Bericht als Ansprechpartner deines Vereins; wenn du ihn nicht mehr möchtest, antworte kurz auf diese Mail.</p>'));
     }
 
     /** Alle Duelle aus dem Controllcenter. */
@@ -2974,7 +2974,7 @@ class PunkteService
         return [];
     }
 
-    /** Taeglich: beendete Duelle (3 Tage Nachlauf fuer Rueckgaben) auswerten und den Bonus in die Mannschaftskasse des Siegers buchen. */
+    /** Taeglich: beendete Duelle (3 Tage Nachlauf fuer Rueckgaben) auswerten und den Bonus in die Vereinskasse des Siegers buchen. */
     public function duellAbschluss(): int
     {
         $fertig = $this->lesen(self::DUELL_STAND);
@@ -3080,7 +3080,7 @@ class PunkteService
     /**
      * In jedem Lauf: neue Mails in die Warteschlange legen.
      * - Coupon mit Haken "Mail dazu senden", sobald er laeuft (einmal je Coupon)
-     * - Sammelziel eines Vereins erreicht (einmal je Ziel) an alle, die in die Mannschaftskasse gesammelt haben
+     * - Sammelziel eines Vereins erreicht (einmal je Ziel) an alle, die in die Vereinskasse gesammelt haben
      */
     public function mailsPlanen(): array
     {
@@ -3243,7 +3243,7 @@ class PunkteService
                 $ok = $this->mailSenden($k['email'], $p > 0 ? 'Deine ' . $p . ' Punkte warten auf dich' : 'Dein Punktspiel-Konto wartet auf dich',
                     $this->mailRahmen($k['vorname'], '<p>du bist seit ein paar Wochen beim Punktspiel dabei, hast aber noch nichts eingekauft.'
                         . ($p > 0 ? ' Auf deinem Konto liegen schon <b>' . $p . ' Punkte</b>.' : '') . '</p><p>Mit jedem Einkauf – online oder im Laden mit deiner Punktspiel-Karte – sammelst du <b>'
-                        . $this->rate() . ' Punkte je Euro</b>' . ($verein !== '' && $this->vereinPct() > 0 ? ', und die Mannschaftskasse von <b>'
+                        . $this->rate() . ' Punkte je Euro</b>' . ($verein !== '' && $this->vereinPct() > 0 ? ', und die Vereinskasse von <b>'
                         . htmlspecialchars($verein, ENT_QUOTES, 'UTF-8') . '</b> bekommt bei jedem deiner Einkäufe einen Anteil dazu' : '') . '.</p>' . $konto
                         . '<p style="color:#5b5f66;font-size:12px">Du bekommst diese Mail, weil du den Sport39-Newsletter abonniert hast. '
                         . 'Mit der Abmeldung vom Newsletter endet auch diese Benachrichtigung.</p>'));
@@ -3252,7 +3252,7 @@ class PunkteService
                 $name = (string)($tn['vereinName'] ?? 'dein Verein');
                 $p = (int)($x['punkte'] ?? 0);
                 $ok = $this->mailSenden($k['email'], 'Geschafft: ' . $name . ' hat das Sammelziel erreicht',
-                    $this->mailRahmen($k['vorname'], '<p>ihr habt es geschafft: Die Mannschaftskasse von <b>' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8')
+                    $this->mailRahmen($k['vorname'], '<p>ihr habt es geschafft: Die Vereinskasse von <b>' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8')
                         . '</b> hat das Sammelziel <b>„' . htmlspecialchars((string)($x['titel'] ?? ''), ENT_QUOTES, 'UTF-8') . '“</b> erreicht'
                         . ($p > 0 ? ' – ' . number_format($p, 0, ',', '.') . ' Punkte (= ' . number_format($p / 100, 2, ',', '.') . ' €)' : '')
                         . '.</p><p>Danke, dass du mitgesammelt hast! Dein Verein kann die Punkte jetzt bei Sport39 einlösen.</p>' . $konto));
@@ -3540,7 +3540,7 @@ class PunkteService
         return ['ok' => true, 'stand' => $this->freieSumme($contactId)];
     }
 
-    /** Nur Testkontakte: eigene Testbuchungen seit einem Datum entfernen (Korrektur, Uebertragen, Einloesen der Mannschaftskasse). */
+    /** Nur Testkontakte: eigene Testbuchungen seit einem Datum entfernen (Korrektur, Uebertragen, Einloesen der Vereinskasse). */
     public function testAufraeumen(int $contactId, string $seit): array
     {
         if (strlen($seit) < 10) {
@@ -3802,19 +3802,19 @@ class PunkteService
         if ($b['aktionSonst'] !== 0) {
             $this->zeile($z, 'Vergeben im Monat', 'Sonstige Aktionen', $b['aktionSonst']);
         }
-        $this->zeile($z, 'Vergeben im Monat', 'Vereinsanteil (Mannschaftskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
+        $this->zeile($z, 'Vergeben im Monat', 'Vereinsanteil (Vereinskassen)', $b['vereinAnteil'], 'Anteil auf freigeschaltete Einkäufe');
         $this->zeile($z, 'Vergeben im Monat', 'Vereinsbonus (Meilensteine, Duell, Werben)', $b['vereinBonus']);
         $this->zeile($z, 'Vergeben im Monat', 'SUMME vergeben', $a['ausgegeben']);
         $this->zeile($z, 'Abzüge im Monat', 'Retouren / Gutschriften', $b['erstattung']);
         $this->zeile($z, 'Abzüge im Monat', 'Verfall', $b['verfall']);
         $this->zeile($z, 'Abzüge im Monat', 'Korrekturen', $b['korrektur']);
         $this->zeile($z, 'Eingelöst im Monat', 'Gutscheincodes Kunden (genutzt)', $b['eingeloestKunde'], 'Nennwert ' . $b['eingeloestKundeEuro'] . ' EUR');
-        $this->zeile($z, 'Eingelöst im Monat', 'Mannschaftskassen (Vereinscodes)', $b['eingeloestVerein']);
+        $this->zeile($z, 'Eingelöst im Monat', 'Vereinskassen (Vereinscodes)', $b['eingeloestVerein']);
         $this->zeile($z, 'Umbuchung im Monat', 'Von Mitgliedern an Vereine übertragen', $b['vereinUeberlassen'], 'Kunde minus, Verein plus');
         $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte freigeschaltet (einlösbar)', $s['kundeFrei']);
         $this->zeile($z, 'Bestand am Monatsende', 'Kundenpunkte vorgemerkt (noch nicht frei, Rückgaberecht)', $s['kundeVorgemerkt'], 'werden nach 30 Tagen frei, wenn nichts zurückkommt');
         $this->zeile($z, 'Bestand am Monatsende', 'Offene Einlöse-Codes (erzeugt, noch nicht genutzt)', $s['kundeCodesOffen'], 'schon vom Punktestand abgezogen');
-        $this->zeile($z, 'Bestand am Monatsende', 'Mannschaftskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest'] . ' + Bonus ' . $s['vereinBonus']);
+        $this->zeile($z, 'Bestand am Monatsende', 'Vereinskassen gesamt', $a['kasse'], 'Anteil ' . $s['vereinAnteil'] . ' + übertragen ' . $s['vereinUeberlassen'] . ' + eingelöst ' . $s['vereinEingeloest'] . ' + Bonus ' . $s['vereinBonus']);
         $this->zeile($z, 'Bestand am Monatsende', 'OFFENE VERPFLICHTUNG (freigeschaltet + offene Codes + Kassen)', $a['verpflichtung'], 'Grundlage Rückstellung');
         $this->zeile($z, 'Bestand am Monatsende', 'zusätzlich möglich (vorgemerkt)', $a['moeglich'], '');
         $this->zeile($z, 'Info', 'Teilnehmende mit Buchungen', $s['teilnehmer'], 'Anzahl, keine Punkte');
@@ -3841,7 +3841,7 @@ class PunkteService
             . '<p><b>Punktspiel – Monatsauswertung ' . date('m/Y', strtotime($a['monat'] . '-01')) . '</b><br>'
             . 'Erstellt am ' . $a['erstellt'] . '. 100 Punkte = 1 EUR. Nur Summen, keine Kundendaten. Die Tabelle liegt auch als CSV (Excel) im Anhang.</p>'
             . '<p style="font-size:16px">Offene Verpflichtung am Monatsende: <b>' . $this->eur($a['verpflichtung']) . ' EUR</b> '
-            . '<span style="color:#555">(freigeschaltete Kundenpunkte, offene Einlöse-Codes und Mannschaftskassen; zusätzlich vorgemerkt: ' . $this->eur($a['moeglich']) . ' EUR)</span></p>'
+            . '<span style="color:#555">(freigeschaltete Kundenpunkte, offene Einlöse-Codes und Vereinskassen; zusätzlich vorgemerkt: ' . $this->eur($a['moeglich']) . ' EUR)</span></p>'
             . '<table cellpadding="5" border="1" style="border-collapse:collapse;font-size:13px">'
             . '<tr style="background:#151515;color:#fff"><th align="left">Bereich</th><th align="left">Posten</th><th align="right">Punkte</th><th align="right">EUR</th><th align="left">Hinweis</th></tr>';
         $last = '';
@@ -3853,7 +3853,7 @@ class PunkteService
             $last = $r[0];
         }
         return $h . '</table><p style="color:#555;font-size:12px">Hinweis: Grundlage ist der Status der Buchungen bei Erstellung (spätere Rückgaben sind dann schon abgezogen). '
-            . 'Mannschaftskassen sind keine Spenden und werden nur als Gutschrift auf Vereinsbestellungen eingelöst.</p></div>';
+            . 'Vereinskassen sind keine Spenden und werden nur als Gutschrift auf Vereinsbestellungen eingelöst.</p></div>';
     }
 
     /**
@@ -4287,7 +4287,7 @@ class PunkteService
                 $vor += $b->punkte;
             }
             if (count($verlauf) < 20 && $b->status !== 'storniert' && !($b->art === 'erstattung' && $b->punkte === 0)) {
-                $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status, 'text' => $b->text, 'orderId' => $b->orderId];
+                $verlauf[] = ['datum' => $b->createdAt, 'art' => $b->art, 'punkte' => $b->punkte, 'status' => $b->status, 'text' => str_replace('Mannschafts' . 'kasse', 'Vereinskasse', (string)$b->text), 'orderId' => $b->orderId];
             }
         }
         $vname = '';
@@ -4388,7 +4388,7 @@ class PunkteService
             'vergebenMonat' => $monat, 'zieleAktiv' => $ziele, 'auffaellig' => $offen];
     }
 
-    /** Stand einer Mannschaftskasse (fuer Sammelziele im Controllcenter). */
+    /** Stand einer Vereinskasse (fuer Sammelziele im Controllcenter). */
     public function kassenStand(int $vereinId): int
     {
         $st = $this->vereinStand($vereinId);

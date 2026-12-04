@@ -7,7 +7,7 @@ use Plenty\Modules\Plugin\DataBase\Contracts\Model;
 /**
  * Eine Buchung im Punktspiel.
  *
- * konto:  "kunde" (Punktekonto eines Kontakts) oder "verein" (Mannschaftskasse, contactId = Mitglied, vereinId = Kategorie)
+ * konto:  "kunde" (Punktekonto eines Kontakts) oder "verein" (Vereinskasse, contactId = Mitglied, vereinId = Kategorie)
  * art:    kauf | erstattung | willkommen | newsletter | verein | einloesen | verfall | korrektur | aktion
  * status: vorgemerkt (noch nicht freigeschaltet) | frei (zaehlt zum Stand) | storniert (zaehlt nicht)
  * ref:    eindeutiger Schluessel gegen Doppelbuchungen, z. B. "kauf:12345" oder "willkommen"
