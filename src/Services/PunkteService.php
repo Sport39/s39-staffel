@@ -792,6 +792,15 @@ class PunkteService
      * (Gutschriften mit ref "erstattung:<id>").
      * @param PunkteBuchung[]|null $list
      */
+    /** Zaehlt der Kauf fuer die Verfallsfrist? Nicht storniert und nicht vollstaendig zurueckgegeben. */
+    private function kaufZaehlt(PunkteBuchung $b, array $list): bool
+    {
+        if ($b->art !== 'kauf' || $b->status === 'storniert') {
+            return false;
+        }
+        return (float)$b->betrag <= 0 || $this->netto($b, $list) > 0;
+    }
+
     private function netto(PunkteBuchung $kauf, array $list = null): float
     {
         $list = $list ?? $this->buchungen((int)$kauf->contactId);
@@ -1227,7 +1236,7 @@ class PunkteService
         $stand = 0;
         $lastVerfall = 0;
         foreach ($list as $b) {
-            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+            if ($this->kaufZaehlt($b, $list)) {
                 $last = max($last, strtotime($b->createdAt));
             }
             if ($b->art === 'verfall') {
@@ -1317,7 +1326,7 @@ class PunkteService
                     $naechste = $b->freiAb;
                 }
             }
-            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+            if ($this->kaufZaehlt($b, $list)) {
                 $last = max($last, strtotime($b->createdAt));
             }
             if ($b->art === 'einloesen' && $b->status === 'frei' && $b->freiAb !== '' && $b->orderId === 0) {
@@ -2873,13 +2882,22 @@ class PunkteService
         $letzter = [];
         $start = [];
         $stand = [];
+        $erstattet = [];
+        foreach ($alle as $b) {
+            if ($b instanceof PunkteBuchung && $b->art === 'erstattung' && strpos((string)$b->ref, 'erstattung:') === 0) {
+                $k = (int)$b->contactId . ':' . (int)$b->orderId;
+                $erstattet[$k] = ($erstattet[$k] ?? 0.0) + (float)$b->betrag;
+            }
+        }
         foreach ($alle as $b) {
             if (!($b instanceof PunkteBuchung)) {
                 continue;
             }
             $cid = (int)$b->contactId;
             $t = (int)strtotime((string)$b->createdAt);
-            if ($b->art === 'kauf' && $b->status !== 'storniert') {
+            // ein vollstaendig zurueckgegebener Kauf verlaengert die Verfallsfrist nicht
+            if ($b->art === 'kauf' && $b->status !== 'storniert'
+                && ((float)$b->betrag <= 0 || round((float)$b->betrag - ($erstattet[$cid . ':' . (int)$b->orderId] ?? 0.0), 2) > 0)) {
                 $letzter[$cid] = max($letzter[$cid] ?? 0, $t);
             }
             if ($t > 0 && (!isset($start[$cid]) || $t < $start[$cid])) {
