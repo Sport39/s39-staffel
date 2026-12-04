@@ -283,7 +283,8 @@ class PunkteService
         $this->auth->processUnguarded(function () use ($email, &$ok) {
             try {
                 $repo = pluginApp(NewsletterRepositoryContract::class);
-                foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
+                // Plenty liefert hier eine Collection, kein Array: erst in eine Liste umwandeln
+                foreach ($this->arr($repo->getRecipientsByEMail($email)) as $r) {
                     $a = $this->arr($r);
                     // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
                     $t = trim((string)($a['confirmedTimestamp'] ?? ''));
@@ -2581,7 +2582,8 @@ class PunkteService
         $this->auth->processUnguarded(function () use ($email, &$ok, &$diag) {
             try {
                 $repo = pluginApp(NewsletterRepositoryContract::class);
-                foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
+                // Plenty liefert hier eine Collection, kein Array: erst in eine Liste umwandeln
+                foreach ($this->arr($repo->getRecipientsByEMail($email)) as $r) {
                     $a = $this->arr($r);
                     $diag['treffer']++;
                     $diag['felder'] = implode(',', array_slice(array_keys($a), 0, 20));
