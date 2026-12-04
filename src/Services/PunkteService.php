@@ -2474,6 +2474,7 @@ class PunkteService
         try {
             $mailInfo = $this->mailsPlanen();
             $mailInfo['gesendet'] = $this->mailSchlange();
+            $mailInfo['diag'] = $this->mailDiag;
         } catch (\Throwable $e) {
             $this->err('lauf.mails', $e);
         }
@@ -2594,6 +2595,8 @@ class PunkteService
         });
         return $ok;
     }
+
+    private $mailDiag = [];
 
     const MAIL_SCHLANGE = 'punktspiel/mail-warteschlange.json';
     const MAIL_STAND = 'punktspiel/mail-stand.json';
@@ -2730,6 +2733,9 @@ class PunkteService
     public function mailSchlange(int $max = 20): int
     {
         $schlange = array_values($this->lesen(self::MAIL_SCHLANGE));
+        // Zaehler fuer die Fehlersuche (ohne Personendaten), erscheinen im Ergebnis des Laufs
+        $this->mailDiag = ['schlange' => count($schlange), 'keinTeilnehmer' => 0, 'aus' => 0, 'couponWeg' => 0, 'verein' => 0,
+            'keineAdresse' => 0, 'keinNewsletter' => 0, 'sendefehler' => 0];
         if (!$schlange) {
             return 0;
         }
@@ -2748,27 +2754,37 @@ class PunkteService
             $id = (string)($x['id'] ?? '');
             $tn = $this->teilnehmer($cid);
             if (!$tn) {
+                $this->mailDiag['keinTeilnehmer']++;
                 continue;
             }
             $typ = (string)($x['t'] ?? '');
             $modus = $typ === 'c' ? $this->couponMail() : $this->zielMail();
             if ($modus === 'aus') {
+                $this->mailDiag['aus']++;
                 continue;
             }
             if ($typ === 'c') {
                 $c = $coupons[$id] ?? null;
                 if (!$c || !$this->couponLaeuft($c, $tag)) {
+                    $this->mailDiag['couponWeg']++;
                     continue;
                 }
                 $nur = $this->couponVereine($c);
                 if ($nur && !in_array((int)($tn['vereinId'] ?? 0), $nur, true)) {
+                    $this->mailDiag['verein']++;
                     continue;
                 }
             } elseif ($typ !== 'z' || (int)($tn['vereinId'] ?? 0) !== (int)($x['vid'] ?? 0)) {
+                $this->mailDiag['verein']++;
                 continue;
             }
             $k = $this->punktspiel->kontaktMail($cid);
-            if ($k['email'] === '' || ($modus === 'newsletter' && !$this->newsletterBestaetigt($k['email']))) {
+            if ($k['email'] === '') {
+                $this->mailDiag['keineAdresse']++;
+                continue;
+            }
+            if ($modus === 'newsletter' && !$this->newsletterBestaetigt($k['email'])) {
+                $this->mailDiag['keinNewsletter']++;
                 continue;
             }
             $konto = '<p><a href="https://www.sport39.de/my-account/#punktspiel">Zum Punktspiel-Konto</a></p>';
@@ -2792,6 +2808,9 @@ class PunkteService
                         . ($p > 0 ? ' – ' . number_format($p, 0, ',', '.') . ' Punkte (= ' . number_format($p / 100, 2, ',', '.') . ' €)' : '')
                         . '.</p><p>Danke, dass du mitgesammelt hast! Dein Verein kann die Punkte jetzt bei Sport39 einlösen.</p>' . $konto));
                 $bereich = 'ziel';
+            }
+            if (!$ok) {
+                $this->mailDiag['sendefehler']++;
             }
             if ($ok) {
                 $n++;
