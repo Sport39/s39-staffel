@@ -285,8 +285,10 @@ class PunkteService
                 $repo = pluginApp(NewsletterRepositoryContract::class);
                 foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
                     $a = $this->arr($r);
-                    $t = (string)($a['confirmedTimestamp'] ?? '');
-                    if ($t !== '' && strpos($t, '0000') !== 0 && strtotime($t) > 0) {
+                    // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
+                    $t = trim((string)($a['confirmedTimestamp'] ?? ''));
+                    $zahl = (int)$t;
+                    if ($t !== '' && (((string)$zahl === $t && $zahl > 0) || (strpos($t, '0000') !== 0 && strtotime($t) > 0))) {
                         $ok = true;
                     }
                 }
@@ -2579,8 +2581,10 @@ class PunkteService
                 $repo = pluginApp(NewsletterRepositoryContract::class);
                 foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
                     $a = $this->arr($r);
-                    $t = (string)($a['confirmedTimestamp'] ?? '');
-                    if ($t !== '' && strpos($t, '0000') !== 0 && strtotime($t) > 0) {
+                    // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
+                    $t = trim((string)($a['confirmedTimestamp'] ?? ''));
+                    $zahl = (int)$t;
+                    if ($t !== '' && (((string)$zahl === $t && $zahl > 0) || (strpos($t, '0000') !== 0 && strtotime($t) > 0))) {
                         $ok = true;
                     }
                 }
