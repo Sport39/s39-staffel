@@ -2873,6 +2873,16 @@ class PunkteService
             'rangliste' => !in_array($vereinId, $aus, true)];
     }
 
+    private function zahlText(int $p): string
+    {
+        return number_format($p, 0, ',', '.');
+    }
+
+    private function euroText(int $p): string
+    {
+        return number_format($p / 100, 2, ',', '.') . ' €';
+    }
+
     /** Monatsbericht an den Ansprechpartner eines Vereins schicken. */
     private function berichtSenden(int $vereinId, int $contactId, string $monat): bool
     {
@@ -2884,28 +2894,22 @@ class PunkteService
             return false;
         }
         $d = $this->berichtDaten($vereinId, $monat);
-        $z = function (int $p): string {
-            return number_format($p, 0, ',', '.');
-        };
-        $e = function (int $p): string {
-            return number_format($p / 100, 2, ',', '.') . ' €';
-        };
         $name = htmlspecialchars($d['name'], ENT_QUOTES, 'UTF-8');
-        $zeilen = '<li>In die Mannschaftskasse gesammelt im ' . $d['monat'] . ': <b>' . $z($d['punkteMonat']) . ' Punkte</b> von ' . $d['sammlerMonat'] . ' Mitgliedern</li>'
+        $zeilen = '<li>In die Mannschaftskasse gesammelt im ' . $d['monat'] . ': <b>' . $this->zahlText($d['punkteMonat']) . ' Punkte</b> von ' . $d['sammlerMonat'] . ' Mitgliedern</li>'
             . ($d['rangliste'] && $d['platz'] > 0 ? '<li>Platz in der Monatswertung: <b>' . $d['platz'] . '</b> von ' . $d['vereine'] . ' Vereinen</li>' : '')
             . '<li>Aktive Mitglieder: <b>' . $d['aktive'] . '</b>' . ($d['neu'] > 0 ? ' (' . $d['neu'] . ' neu im ' . $d['monat'] . ')' : '') . '</li>'
-            . '<li>Stand der Mannschaftskasse: <b>' . $z($d['kasse']) . ' Punkte</b> (= ' . $e($d['kasse']) . ')</li>';
+            . '<li>Stand der Mannschaftskasse: <b>' . $this->zahlText($d['kasse']) . ' Punkte</b> (= ' . $this->euroText($d['kasse']) . ')</li>';
         if ($d['ziel']) {
             $zeilen .= '<li>Sammelziel „' . htmlspecialchars((string)$d['ziel']['titel'], ENT_QUOTES, 'UTF-8') . '“: '
-                . ($d['fehlt'] > 0 ? 'es fehlen noch <b>' . $z($d['fehlt']) . ' Punkte</b>' : '<b>erreicht</b>') . '</li>';
+                . ($d['fehlt'] > 0 ? 'es fehlen noch <b>' . $this->zahlText($d['fehlt']) . ' Punkte</b>' : '<b>erreicht</b>') . '</li>';
         }
         if ($d['meilenstein']) {
-            $zeilen .= '<li>Nächster Meilenstein: noch <b>' . $d['meilenstein']['fehlen'] . ' aktive Mitglieder</b> bis zu ' . $z((int)$d['meilenstein']['bonus'])
+            $zeilen .= '<li>Nächster Meilenstein: noch <b>' . $d['meilenstein']['fehlen'] . ' aktive Mitglieder</b> bis zu ' . $this->zahlText((int)$d['meilenstein']['bonus'])
                 . ' Bonuspunkten für die Mannschaftskasse</li>';
         }
-        $wa = 'Unser Stand beim Sport39 Punktspiel im ' . $d['monat'] . ': ' . $z($d['kasse']) . ' Punkte in der Mannschaftskasse'
+        $wa = 'Unser Stand beim Sport39 Punktspiel im ' . $d['monat'] . ': ' . $this->zahlText($d['kasse']) . ' Punkte in der Mannschaftskasse'
             . ($d['rangliste'] && $d['platz'] > 0 ? ', Platz ' . $d['platz'] . ' in der Monatswertung' : '') . '. '
-            . ($d['ziel'] && $d['fehlt'] > 0 ? 'Bis zu unserem Ziel „' . (string)$d['ziel']['titel'] . '“ fehlen noch ' . $z($d['fehlt']) . ' Punkte. ' : '')
+            . ($d['ziel'] && $d['fehlt'] > 0 ? 'Bis zu unserem Ziel „' . (string)$d['ziel']['titel'] . '“ fehlen noch ' . $this->zahlText($d['fehlt']) . ' Punkte. ' : '')
             . 'Wer noch nicht dabei ist: kostenlos anmelden auf sport39.de/punktspiel, ' . $d['name'] . ' auswählen, und bei jedem Einkauf sammelt ihr für uns mit.';
         return $this->mailSenden($k['email'], 'Punktspiel-Monatsbericht ' . $d['monat'] . ': ' . $d['name'],
             $this->mailRahmen($k['vorname'], '<p>hier ist der Punktspiel-Bericht für <b>' . $name . '</b> für den ' . $d['monat'] . ':</p><ul>' . $zeilen . '</ul>'
