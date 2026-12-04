@@ -2577,11 +2577,15 @@ class PunkteService
             return false;
         }
         $ok = false;
-        $this->auth->processUnguarded(function () use ($email, &$ok) {
+        $diag = ['treffer' => 0, 'felder' => '', 'wert' => '', 'fehler' => ''];
+        $this->auth->processUnguarded(function () use ($email, &$ok, &$diag) {
             try {
                 $repo = pluginApp(NewsletterRepositoryContract::class);
                 foreach ((array)$repo->getRecipientsByEMail($email) as $r) {
                     $a = $this->arr($r);
+                    $diag['treffer']++;
+                    $diag['felder'] = implode(',', array_slice(array_keys($a), 0, 20));
+                    $diag['wert'] = substr((string)json_encode($a['confirmedTimestamp'] ?? null), 0, 30);
                     // confirmedTimestamp kommt als Unix-Zeit (Zahl), in alten Daten auch als Datumstext
                     $t = trim((string)($a['confirmedTimestamp'] ?? ''));
                     $zahl = (int)$t;
@@ -2590,9 +2594,14 @@ class PunkteService
                     }
                 }
             } catch (\Throwable $e) {
+                $diag['fehler'] = substr(str_replace($email, '…', (string)$e->getMessage()), 0, 120);
                 $this->err('newsletter.pruefen', $e);
             }
         });
+        if (!$ok) {
+            // fuer die Fehlersuche: Form der Antwort von Plenty, ohne Adresse
+            $this->mailDiag['newsletter'] = $diag;
+        }
         return $ok;
     }
 
