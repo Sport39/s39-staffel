@@ -1966,99 +1966,6 @@ class PunkteService
             'stufe' => (string)($stufe['name'] ?? '')];
     }
 
-    // ---------------------------------------------------------------- Bewertungspunkte
-    private function bewertungPunkte(): int { return max(0, (int)$this->cfg('pkBewertung', 25)); }
-
-    /**
-     * Einmal am Tag: freigegebene Artikelbewertungen der letzten Tage durchgehen und je Teilnehmer und Artikel
-     * einmal pkBewertung Punkte gutschreiben (hoechstens 10 Bewertungen je Teilnehmer und Jahr).
-     * Liefert auch eine Diagnose, weil der Aufbau der Bewertungsdaten nicht dokumentiert ist.
-     */
-    public function bewertungLauf(bool $nurDiagnose = false): array
-    {
-        $info = ['gelesen' => 0, 'gebucht' => 0, 'ohneKontakt' => 0, 'ohneArtikel' => 0, 'fehler' => '', 'muster' => null];
-        if ($this->bewertungPunkte() <= 0 && !$nurDiagnose) {
-            return $info;
-        }
-        try {
-            $repo = pluginApp(\Plenty\Modules\Feedback\Contracts\FeedbackRepositoryContract::class);
-            $seiten = [];
-            $this->auth->processUnguarded(function () use ($repo, &$seiten) {
-                $alle = [];
-                for ($seite = 1; $seite <= 4; $seite++) {
-                    $r = $repo->listFeedbacks($seite, 50, [], ['isVisible' => 1]);
-                    $a = json_decode(json_encode($r), true);
-                    $eintraege = (array)($a['entries'] ?? ($a['feedbacks'] ?? []));
-                    foreach ($eintraege as $e) {
-                        $alle[] = $e;
-                    }
-                    if (count($eintraege) < 50) {
-                        break;
-                    }
-                }
-                $seiten = $alle;
-            });
-            $jahr = date('Y');
-            foreach ((array)$seiten as $f) {
-                $f = (array)$f;
-                $info['gelesen']++;
-                if ($info['muster'] === null) {
-                    $info['muster'] = array_keys($f);
-                }
-                if ($nurDiagnose) {
-                    continue;
-                }
-                $cid = 0;
-                $src = (array)($f['sourceRelation'] ?? []);
-                foreach ($src as $q) {
-                    if ((string)($q['feedbackRelationType'] ?? ($q['sourceRelationType'] ?? '')) === 'contact') {
-                        $cid = (int)($q['feedbackRelationSourceId'] ?? ($q['sourceRelationValue'] ?? 0));
-                    }
-                }
-                $cid = $cid ?: (int)($f['sourceRelationValue'] ?? 0);
-                $ziel = '';
-                foreach ((array)($f['targetRelation'] ?? []) as $q) {
-                    $ziel = (string)($q['feedbackRelationTargetId'] ?? ($q['targetRelationValue'] ?? ''));
-                }
-                $ziel = $ziel !== '' ? $ziel : (string)($f['targetRelationValue'] ?? '');
-                if ($cid <= 0) {
-                    $info['ohneKontakt']++;
-                    continue;
-                }
-                if ($ziel === '') {
-                    $info['ohneArtikel']++;
-                    continue;
-                }
-                if (isset($f['isVisible']) && empty($f['isVisible'])) {
-                    continue;
-                }
-                if (!$this->teilnehmer($cid)) {
-                    continue;
-                }
-                $ref = 'bewertung:' . $ziel;
-                if ($this->findRef($cid, $ref) !== null) {
-                    continue;
-                }
-                $imJahr = 0;
-                foreach ($this->buchungen($cid) as $b) {
-                    if (strpos((string)$b->ref, 'bewertung:') === 0 && substr((string)$b->createdAt, 0, 4) === $jahr) {
-                        $imJahr++;
-                    }
-                }
-                if ($imJahr >= 10) {
-                    continue;
-                }
-                $this->book(['contactId' => $cid, 'art' => 'aktion', 'punkte' => $this->bewertungPunkte(), 'status' => 'frei', 'ref' => $ref,
-                    'text' => 'Danke für deine Artikelbewertung']);
-                $info['gebucht']++;
-            }
-        } catch (\Throwable $e) {
-            $info['fehler'] = substr($e->getMessage(), 0, 200);
-            $this->err('bewertungLauf', $e);
-        }
-        return $info;
-    }
-
     /** Stand einer Vereinskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
     public function vereinStand(int $vereinId, array $list = null): array
     {
@@ -3088,7 +2995,6 @@ class PunkteService
         $tagesInfo = (array)($last['tag'] ?? []);
         if ((string)($tagesInfo['datum'] ?? '') !== date('Y-m-d')) {
             $tagesInfo = ['datum' => date('Y-m-d')];
-            $tagesInfo['bewertung'] = $this->bewertungLauf();
             try {
                 $tagesInfo['geburtstage'] = $this->geburtstagLauf();
             } catch (\Throwable $e) {
