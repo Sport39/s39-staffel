@@ -1399,12 +1399,13 @@ class PunkteService
     /* ---------------- Stufen ---------------- */
 
     /**
-     * Stufen aus pkStufen: "abPunkte:Name:PunkteJeEuro,..." (leer = aus).
+     * Stufen aus pkStufen: "abPunkte:Name[:PunkteJeEuro],..." (leer = aus). Ohne dritten Wert gilt der normale Satz;
+     * ein hoeherer Satz je Stufe ist zurueckgestellt (Tobias 05.12.2026) und nur ueber die Einstellung moeglich.
      * Massgeblich sind die in den letzten 12 Monaten gesammelten Punkte.
      */
     public function stufenListe(): array
     {
-        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga:2,1000:Landesliga:2,3000:Bundesliga:2.5'));
+        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga,1000:Landesliga,3000:Bundesliga'));
         $out = [];
         if ($roh === '' || $roh === 'aus') {
             return $out;

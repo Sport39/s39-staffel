@@ -725,9 +725,9 @@
         "pkStufen": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Stufen 'ab Punkten:Name:Punkte je Euro' nach den in 12 Monaten gesammelten Punkten (leer = aus)",
+          "label": "Punktspiel: Stufen 'ab Punkten:Name' nach den in 12 Monaten gesammelten Punkten (leer = aus; optional dritter Wert ':Punkte je Euro')",
           "options": {
-            "defaultValue": "0:Kreisliga:2,1000:Landesliga:2,3000:Bundesliga:2.5"
+            "defaultValue": "0:Kreisliga,1000:Landesliga,3000:Bundesliga"
           }
         },
         "pkWerbenVerein": {
