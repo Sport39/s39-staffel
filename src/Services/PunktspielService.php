@@ -807,6 +807,43 @@ class PunktspielService
         return true;
     }
 
+    /** Wahl im Konto: Sammelziel (zielId, leer = Verein allgemein) und Zustimmung zur Bestenliste im Verein. */
+    public function setzeWahl(int $contactId, array $w): bool
+    {
+        $s = $this->load($this->key($contactId));
+        if (empty($s['seit'])) {
+            return false;
+        }
+        if (isset($w['zielId'])) {
+            $s['zielId'] = substr((string)preg_replace('/[^A-Za-z0-9_\-]/', '', (string)$w['zielId']), 0, 40);
+            $s['zielGeaendert'] = date('c');
+        }
+        if (isset($w['bestenliste'])) {
+            $s['bestenliste'] = !empty($w['bestenliste']);
+            $s['bestenlisteGeaendert'] = date('c');
+        }
+        $this->save($this->key($contactId), $s);
+        return true;
+    }
+
+    /** Vorname und erster Buchstabe des Nachnamens (Bestenliste im Verein). Leer, wenn kein Vorname hinterlegt ist. */
+    public function kontaktKurz(int $contactId): string
+    {
+        $out = '';
+        $this->auth->processUnguarded(function () use ($contactId, &$out) {
+            try {
+                $c = $this->contacts->findContactById($contactId);
+                $vor = trim((string)($c->firstName ?? ''));
+                $nach = trim((string)($c->lastName ?? ''));
+                if ($vor !== '') {
+                    $out = $vor . ($nach !== '' ? ' ' . mb_substr($nach, 0, 1) . '.' : '');
+                }
+            } catch (\Throwable $e) {
+            }
+        });
+        return $out;
+    }
+
     /** Gespeicherte Anmeldung eines Kontakts (leer = nicht angemeldet). */
     public function anmeldung(int $contactId): array
     {
