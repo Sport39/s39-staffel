@@ -1667,7 +1667,8 @@ class PunkteService
 
     /**
      * Mehrere Sammelziele: Stand je Ziel aus den Buchungen mit Ziel-Vermerk. Erst ab zwei laufenden Zielen;
-     * bei einem Ziel zaehlt wie bisher die ganze Kasse. 'allgemein' = gesammelt ohne Zielwahl.
+     * bei einem Ziel zaehlt wie bisher die ganze Kasse. Alles ohne Vermerk (aeltere Buchungen, Mitglieder ohne Wahl,
+     * Boni) zaehlt fuer das aelteste Ziel, damit dessen Balken beim Anlegen eines zweiten Ziels nicht auf null faellt.
      */
     public function zieleStand(int $vereinId, array $list = null): array
     {
@@ -1691,8 +1692,8 @@ class PunkteService
         }
         $mail = (array)($this->lesen(self::MAIL_STAND)['ziel'] ?? []);
         $out = [];
-        foreach ($ziele as $z) {
-            $stand = (int)($je[$z['id']] ?? 0);
+        foreach ($ziele as $i => $z) {
+            $stand = (int)($je[$z['id']] ?? 0) + ($i === 0 ? $allgemein : 0);
             $proz = (int)min(100, floor($stand * 100 / max(1, (int)$z['punkte'])));
             $am = (string)($mail[$z['id']]['am'] ?? '');
             $out[] = ['id' => $z['id'], 'titel' => $z['titel'], 'punkte' => (int)$z['punkte'], 'euro' => $z['euro'], 'bis' => $z['bis'],
@@ -3426,13 +3427,13 @@ class PunkteService
             $zs = $this->zieleStand($vid, $list);
             $kand = [];
             if ($zs) {
-                foreach ($zs['ziele'] as $z) {
-                    $kand[] = ['z' => $z, 'stand' => (int)$z['stand'], 'marke' => '[ziel:' . $z['id'] . ']'];
+                foreach ($zs['ziele'] as $i => $z) {
+                    $kand[] = ['z' => $z, 'stand' => (int)$z['stand'], 'marke' => '[ziel:' . $z['id'] . ']', 'haupt' => $i === 0];
                 }
             } else {
                 $z = $this->ziel($vid);
                 if ($z) {
-                    $kand[] = ['z' => $z, 'stand' => (int)$this->vereinStand($vid, $list)['punkte'], 'marke' => ''];
+                    $kand[] = ['z' => $z, 'stand' => (int)$this->vereinStand($vid, $list)['punkte'], 'marke' => '', 'haupt' => false];
                 }
             }
             foreach ($kand as $k) {
@@ -3446,7 +3447,8 @@ class PunkteService
                     $sammler = [];
                     foreach ($list as $b) {
                         if ($b->status === 'frei' && $b->punkte > 0 && (int)$b->contactId > 0
-                            && ($k['marke'] === '' || strpos((string)$b->text, $k['marke']) !== false)) {
+                            && ($k['marke'] === '' || strpos((string)$b->text, $k['marke']) !== false
+                                || ($k['haupt'] && strpos((string)$b->text, '[ziel:') === false))) {
                             $sammler[(int)$b->contactId] = true;
                         }
                     }
