@@ -26,7 +26,7 @@ class PunktspielService
     const PLUGIN = 'S39Staffel';
     const LIST_KEY = 'punktspiel/vereine.json';
     const LIST_TTL = 21600; // 6 Stunden
-    const AGB_VERSION = 'v6-2026-12-03';
+    const AGB_VERSION = 'v7-2026-12-05';
 
     private $config;
     private $categories;
