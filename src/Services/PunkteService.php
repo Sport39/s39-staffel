@@ -4098,7 +4098,7 @@ class PunkteService
     }
 
     /** Nur Testkontakte: eigene Testbuchungen seit einem Datum entfernen (Korrektur, Uebertragen, Einloesen der Vereinskasse). */
-    public function testAufraeumen(int $contactId, string $seit): array
+    public function testAufraeumen(int $contactId, string $seit, bool $alles = false): array
     {
         if (strlen($seit) < 10) {
             return ['fehler' => 'seit fehlt (JJJJ-MM-TT)'];
@@ -4107,7 +4107,7 @@ class PunkteService
         $weg = [];
         $liste = array_merge($this->buchungen($contactId, 'kunde'), $this->buchungen($contactId, 'verein'));
         foreach ($liste as $b) {
-            $treffer = in_array($b->art, $arten, true) || ($b->konto === 'verein' && $b->art === 'einloesen');
+            $treffer = $alles || in_array($b->art, $arten, true) || ($b->konto === 'verein' && $b->art === 'einloesen');
             if (!$treffer || substr((string)$b->createdAt, 0, 10) < substr($seit, 0, 10)) {
                 continue;
             }
