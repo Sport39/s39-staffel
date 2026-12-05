@@ -1837,7 +1837,7 @@ class PunkteService
             $meiner = (array)($this->lesen(self::TIPPS . $id . '.json')['tipps'][(string)$contactId] ?? []);
             $fertig = (string)($t['ergH'] ?? '') !== '' && (string)($t['ergG'] ?? '') !== '';
             $e = ['id' => $id, 'heim' => (string)($t['heim'] ?? ''), 'gast' => (string)($t['gast'] ?? ''), 'anpfiff' => date('c', $an),
-                'offen' => $jetzt < $an, 'tipp' => $meiner ? ['heim' => (int)$meiner['h'], 'gast' => (int)$meiner['g']] : null,
+                'wertung' => (string)($t['wertung'] ?? 'regulaer') === 'ende' ? 'ende' : 'regulaer', 'offen' => $jetzt < $an, 'tipp' => $meiner ? ['heim' => (int)$meiner['h'], 'gast' => (int)$meiner['g']] : null,
                 'ergebnis' => $fertig ? ['heim' => (int)$t['ergH'], 'gast' => (int)$t['ergG']] : null, 'punkte' => 0];
             if ($fertig && $meiner) {
                 $e['punkte'] = $this->tippPunkte($meiner, (int)$t['ergH'], (int)$t['ergG']);

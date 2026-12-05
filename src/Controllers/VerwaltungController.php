@@ -229,7 +229,11 @@ class VerwaltungController extends Controller
                 if ($id !== '' && isset($alt['anpfiff']) && time() >= (int)strtotime((string)$alt['anpfiff']) && (int)strtotime((string)$alt['anpfiff']) !== $an) {
                     return $response->json(['fehler' => 'Der Anpfiff kann nach Spielbeginn nicht mehr geändert werden.'], 400);
                 }
-                $e = array_merge($e, ['heim' => $heim, 'gast' => $gast, 'titel' => $heim . ' – ' . $gast, 'anpfiff' => date('c', $an), 'ergH' => $eh, 'ergG' => $eg]);
+                $wertung = (string)$request->get('wertung', 'regulaer') === 'ende' ? 'ende' : 'regulaer';
+                if ($id !== '' && isset($alt['anpfiff']) && time() >= (int)strtotime((string)$alt['anpfiff']) && (string)($alt['wertung'] ?? 'regulaer') !== $wertung) {
+                    return $response->json(['fehler' => 'Die Wertung kann nach Spielbeginn nicht mehr geändert werden.'], 400);
+                }
+                $e = array_merge($e, ['heim' => $heim, 'gast' => $gast, 'titel' => $heim . ' – ' . $gast, 'anpfiff' => date('c', $an), 'ergH' => $eh, 'ergG' => $eg, 'wertung' => $wertung]);
             } elseif ($bereich === 'duelle') {
                 $a = (int)$request->get('a', 0);
                 $b = (int)$request->get('b', 0);
