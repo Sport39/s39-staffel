@@ -1410,7 +1410,7 @@ class PunkteService
      */
     public function stufenListe(): array
     {
-        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga,500:Landesliga,1000:Verbandsliga,2000:Oberliga,3500:Regionalliga,5000:Bundesliga,7500:Europapokal,10000:Königsklasse'));
+        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga,500:Landesliga,1000:Verbandsliga,1500:Oberliga,2000:Regionalliga,2500:Bundesliga,3500:Europapokal,4000:Königsklasse'));
         $out = [];
         if ($roh === '' || $roh === 'aus') {
             return $out;
