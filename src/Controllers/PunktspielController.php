@@ -402,6 +402,50 @@ class PunktspielController extends Controller
         }
     }
 
+    /** POST /rest/s39staffel/punktspiel/wahl {zielId?, bestenliste?}  Sammelziel waehlen / Zustimmung zur Bestenliste im Verein */
+    public function wahl(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $tn = $punkte->teilnehmer((int)$c->id);
+            $vid = (int)($tn['vereinId'] ?? 0);
+            if (!$tn) {
+                return $response->json(['fehler' => 'Du bist noch nicht beim Punktspiel angemeldet.'], 422);
+            }
+            $w = [];
+            $zielId = $request->get('zielId', null);
+            if ($zielId !== null) {
+                $zielId = (string)$zielId;
+                $ok = $zielId === '';
+                foreach ($punkte->ziele($vid) as $z) {
+                    if ($z['id'] === $zielId) {
+                        $ok = true;
+                    }
+                }
+                if (!$ok) {
+                    return $response->json(['fehler' => 'Dieses Sammelziel gibt es nicht mehr. Bitte lade die Seite neu.'], 422);
+                }
+                $w['zielId'] = $zielId;
+            }
+            $bl = $request->get('bestenliste', null);
+            if ($bl !== null) {
+                $w['bestenliste'] = (string)$bl === '1' || $bl === true;
+            }
+            if (!$w || !$service->setzeWahl((int)$c->id, $w)) {
+                return $response->json(['fehler' => 'Das hat nicht geklappt.'], 422);
+            }
+            if (isset($w['bestenliste'])) {
+                $punkte->vereinCacheLeeren($vid);
+            }
+            return $response->json(array_merge(['ok' => true], $w));
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
     /** POST /rest/s39staffel/punktspiel/verein/einloesen {verein, euro}  Vereinskasse einloesen (nur Ansprechpartner) */
     public function vereinEinloesen(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
     {

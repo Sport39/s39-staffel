@@ -1246,7 +1246,7 @@ class PunkteService
             return;
         }
         $this->book(['konto' => 'verein', 'contactId' => (int)$kauf->contactId, 'vereinId' => $vid, 'art' => 'verein', 'punkte' => $p,
-            'status' => 'frei', 'orderId' => (int)$kauf->orderId, 'ref' => $ref, 'text' => 'Vereinskasse aus Einkauf ' . $kauf->orderId]);
+            'status' => 'frei', 'orderId' => (int)$kauf->orderId, 'ref' => $ref, 'text' => 'Vereinskasse aus Einkauf ' . $kauf->orderId . $this->zielVermerk((int)$kauf->contactId, $vid)]);
     }
 
     /** Verfall: keine Einkaeufe seit X Monaten -> freie Punkte verfallen. */
@@ -1629,6 +1629,127 @@ class PunkteService
         return [];
     }
 
+    /** Alle laufenden Sammelziele eines Vereins aus dem Controllcenter, das aelteste zuerst. */
+    public function ziele(int $vereinId): array
+    {
+        $heute = date('Y-m-d');
+        $out = [];
+        foreach ((array)($this->vw()['ziele'] ?? []) as $z) {
+            if ((int)($z['vereinId'] ?? 0) !== $vereinId || empty($z['aktiv']) || (int)($z['punkte'] ?? 0) <= 0 || (string)($z['id'] ?? '') === '') {
+                continue;
+            }
+            if ((string)($z['bis'] ?? '') !== '' && (string)$z['bis'] < $heute) {
+                continue;
+            }
+            $out[] = ['id' => (string)$z['id'], 'titel' => (string)($z['titel'] ?? ''), 'punkte' => (int)$z['punkte'],
+                'euro' => (float)($z['euro'] ?? 0), 'bis' => (string)($z['bis'] ?? ''), 'angelegt' => (string)($z['angelegt'] ?? '')];
+        }
+        usort($out, function ($a, $b) {
+            return strcmp((string)$a['angelegt'], (string)$b['angelegt']);
+        });
+        return $out;
+    }
+
+    /** Vermerk am Buchungstext, fuer welches Sammelziel ein Mitglied sammelt (nur bei gueltiger Wahl). */
+    private function zielVermerk(int $contactId, int $vereinId): string
+    {
+        $wahl = (string)($this->punktspiel->anmeldung($contactId)['zielId'] ?? '');
+        if ($wahl === '') {
+            return '';
+        }
+        foreach ($this->ziele($vereinId) as $z) {
+            if ($z['id'] === $wahl) {
+                return ' [ziel:' . $wahl . ']';
+            }
+        }
+        return '';
+    }
+
+    /**
+     * Mehrere Sammelziele: Stand je Ziel aus den Buchungen mit Ziel-Vermerk. Erst ab zwei laufenden Zielen;
+     * bei einem Ziel zaehlt wie bisher die ganze Kasse. 'allgemein' = gesammelt ohne Zielwahl.
+     */
+    public function zieleStand(int $vereinId, array $list = null): array
+    {
+        $ziele = $this->ziele($vereinId);
+        if (count($ziele) < 2) {
+            return [];
+        }
+        $list = $list === null ? $this->vereinsbuchungen($vereinId) : $list;
+        $je = [];
+        $allgemein = 0;
+        foreach ($list as $b) {
+            if ((int)$b->vereinId !== $vereinId || $b->status !== 'frei' || $b->punkte <= 0) {
+                continue;
+            }
+            $m = [];
+            if (preg_match('/\[ziel:([A-Za-z0-9_\-]+)\]/', (string)$b->text, $m)) {
+                $je[$m[1]] = (int)($je[$m[1]] ?? 0) + (int)$b->punkte;
+            } else {
+                $allgemein += (int)$b->punkte;
+            }
+        }
+        $mail = (array)($this->lesen(self::MAIL_STAND)['ziel'] ?? []);
+        $out = [];
+        foreach ($ziele as $z) {
+            $stand = (int)($je[$z['id']] ?? 0);
+            $proz = (int)min(100, floor($stand * 100 / max(1, (int)$z['punkte'])));
+            $am = (string)($mail[$z['id']]['am'] ?? '');
+            $out[] = ['id' => $z['id'], 'titel' => $z['titel'], 'punkte' => (int)$z['punkte'], 'euro' => $z['euro'], 'bis' => $z['bis'],
+                'stand' => $stand, 'prozent' => $proz, 'erreicht' => $am !== '' ? substr($am, 0, 10) : ($proz >= 100 ? date('Y-m-d') : '')];
+        }
+        return ['ziele' => $out, 'allgemein' => $allgemein];
+    }
+
+    /**
+     * Bestenliste im Verein: wer in der laufenden Saison am meisten in die Vereinskasse gesammelt hat.
+     * Nur Mitglieder mit Zustimmung im Konto, die noch im Verein sind; nur Vorname + erster Buchstabe des Nachnamens.
+     */
+    public function bestenliste(int $vereinId, array $list = null, int $max = 5): array
+    {
+        $list = $list === null ? $this->vereinsbuchungen($vereinId) : $list;
+        $jetzt = $this->saison(time());
+        $je = [];
+        foreach ($list as $b) {
+            $cid = (int)$b->contactId;
+            if ((int)$b->vereinId !== $vereinId || $b->status !== 'frei' || $b->punkte <= 0 || $cid <= 0) {
+                continue;
+            }
+            if (!in_array((string)$b->art, ['verein', 'ueberlassen'], true)) {
+                continue;
+            }
+            $t = strtotime((string)$b->createdAt);
+            if ($t && $this->saison($t) === $jetzt) {
+                $je[$cid] = (int)($je[$cid] ?? 0) + (int)$b->punkte;
+            }
+        }
+        $reihe = [];
+        foreach ($je as $cid => $p) {
+            $reihe[] = ['cid' => (int)$cid, 'punkte' => (int)$p];
+        }
+        usort($reihe, function ($a, $b) {
+            return $b['punkte'] <=> $a['punkte'];
+        });
+        $out = [];
+        $geprueft = 0;
+        foreach ($reihe as $e) {
+            if (count($out) >= $max || $geprueft >= 60) {
+                break;
+            }
+            $geprueft++;
+            $tn = $this->punktspiel->anmeldung($e['cid']);
+            if (empty($tn['bestenliste']) || (int)($tn['vereinId'] ?? 0) !== $vereinId) {
+                continue;
+            }
+            $name = $this->punktspiel->kontaktKurz($e['cid']);
+            if ($name === '') {
+                continue;
+            }
+            $out[] = ['platz' => count($out) + 1, 'name' => $name, 'punkte' => $e['punkte']];
+        }
+        return $out;
+    }
+
     /** Stand einer Vereinskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
     public function vereinStand(int $vereinId, array $list = null): array
     {
@@ -1680,7 +1801,8 @@ class PunkteService
             $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
             return $r;
         }
-        $st = $this->vereinStand($vereinId);
+        $buchungen = $this->vereinsbuchungen($vereinId);
+        $st = $this->vereinStand($vereinId, $buchungen);
         $rl = $this->ranglisten();
         $pm = 0;
         $ps = 0;
@@ -1708,6 +1830,10 @@ class PunkteService
             'monatName' => (string)$rl['monatName'], 'saisonName' => (string)$rl['saisonName'],
             'ziel' => $ziel ?: null, 'rangliste' => !$aus, 'gestartet' => (bool)$rl['gestartet'],
             'aktive' => $this->aktive($vereinId), 'meilenstein' => $this->meilensteinNaechster($vereinId), 'duell' => $this->duellFuer($vereinId)];
+        $zs = $this->zieleStand($vereinId, $buchungen);
+        $r['ziele'] = $zs ? $zs['ziele'] : null;
+        $r['zieleAllgemein'] = $zs ? (int)$zs['allgemein'] : 0;
+        $r['bestenliste'] = $this->bestenliste($vereinId, $buchungen);
         $this->schreiben($key, ['zeit' => time(), 'r' => $r]);
         return $r;
     }
@@ -1931,7 +2057,7 @@ class PunkteService
             return ['fehler' => 'So viele Punkte hast du nicht. Bitte lade die Seite neu.'];
         }
         $this->book(['konto' => 'verein', 'contactId' => $contactId, 'vereinId' => $vid, 'art' => 'ueberlassen', 'punkte' => $menge,
-            'status' => 'frei', 'ref' => $ref, 'text' => 'Von einem Mitglied übertragen']);
+            'status' => 'frei', 'ref' => $ref, 'text' => 'Von einem Mitglied übertragen' . $this->zielVermerk($contactId, $vid)]);
         $this->schreiben('punktspiel/rangliste.json', []);
         return ['ok' => true, 'punkte' => $menge, 'verein' => $name];
     }
@@ -2176,10 +2302,18 @@ class PunkteService
         } catch (\Throwable $e) {
             $this->err('rangliste', $e);
         }
+        $zs = $this->zieleStand($vid);
+        $wahl = '';
+        foreach ((array)($zs['ziele'] ?? []) as $z) {
+            if ($z['id'] === (string)($tn['zielId'] ?? '')) {
+                $wahl = $z['id'];
+            }
+        }
         return ['id' => $vid, 'name' => (string)($tn['vereinName'] ?? ''), 'punkte' => $st['punkte'], 'saison' => $st['saison'],
             'saisonName' => $st['saisonName'], 'sammler' => $st['sammler'], 'deinBeitrag' => $vonDir, 'ziel' => $this->ziel($vid),
             'platz' => $platz, 'vereine' => $anzahl, 'auto' => !empty($tn['auto']), 'linkPunkte' => $this->vereinLinkPunkte(),
-            'link' => 'https://www.sport39.de/punktspiel/?v=' . $vid, 'prozent' => $this->vereinPct()];
+            'link' => 'https://www.sport39.de/punktspiel/?v=' . $vid, 'prozent' => $this->vereinPct(),
+            'ziele' => $zs ? $zs['ziele'] : null, 'zielId' => $wahl, 'bestenliste' => !empty($tn['bestenliste'])];
     }
 
     /* ---------------- Einloesen ---------------- */
@@ -3285,33 +3419,47 @@ class PunkteService
         }
         foreach (array_keys($vereine) as $vid) {
             $vid = (int)$vid;
-            $z = $vid > 0 ? $this->ziel($vid) : [];
-            $zid = (string)($z['id'] ?? '');
-            if (!$z || $zid === '' || isset($stand['ziel'][$zid])) {
+            if ($vid <= 0) {
                 continue;
             }
             $list = $this->vereinsbuchungen($vid);
-            $st = $this->vereinStand($vid, $list);
-            if ((int)$st['punkte'] < (int)$z['punkte']) {
-                continue;
+            $zs = $this->zieleStand($vid, $list);
+            $kand = [];
+            if ($zs) {
+                foreach ($zs['ziele'] as $z) {
+                    $kand[] = ['z' => $z, 'stand' => (int)$z['stand'], 'marke' => '[ziel:' . $z['id'] . ']'];
+                }
+            } else {
+                $z = $this->ziel($vid);
+                if ($z) {
+                    $kand[] = ['z' => $z, 'stand' => (int)$this->vereinStand($vid, $list)['punkte'], 'marke' => ''];
+                }
             }
-            $n = 0;
-            if ($this->zielMail() !== 'aus') {
-                $sammler = [];
-                foreach ($list as $b) {
-                    if ($b->status === 'frei' && $b->punkte > 0 && (int)$b->contactId > 0) {
-                        $sammler[(int)$b->contactId] = true;
+            foreach ($kand as $k) {
+                $z = $k['z'];
+                $zid = (string)($z['id'] ?? '');
+                if ($zid === '' || isset($stand['ziel'][$zid]) || $k['stand'] < (int)$z['punkte']) {
+                    continue;
+                }
+                $n = 0;
+                if ($this->zielMail() !== 'aus') {
+                    $sammler = [];
+                    foreach ($list as $b) {
+                        if ($b->status === 'frei' && $b->punkte > 0 && (int)$b->contactId > 0
+                            && ($k['marke'] === '' || strpos((string)$b->text, $k['marke']) !== false)) {
+                            $sammler[(int)$b->contactId] = true;
+                        }
+                    }
+                    foreach (array_keys($sammler) as $cid) {
+                        $neu[] = ['t' => 'z', 'id' => $zid, 'cid' => (int)$cid, 'vid' => $vid, 'titel' => (string)$z['titel'], 'punkte' => (int)$z['punkte']];
+                        $n++;
                     }
                 }
-                foreach (array_keys($sammler) as $cid) {
-                    $neu[] = ['t' => 'z', 'id' => $zid, 'cid' => (int)$cid, 'vid' => $vid, 'titel' => (string)$z['titel'], 'punkte' => (int)$z['punkte']];
-                    $n++;
-                }
+                $stand['ziel'][$zid] = ['am' => $this->now(), 'vereinId' => $vid, 'titel' => (string)$z['titel'], 'geplant' => $n, 'gesendet' => 0,
+                    'modus' => $this->zielMail()];
+                $this->vereinCacheLeeren($vid);
+                $info['ziele']++;
             }
-            $stand['ziel'][$zid] = ['am' => $this->now(), 'vereinId' => $vid, 'titel' => (string)$z['titel'], 'geplant' => $n, 'gesendet' => 0,
-                'modus' => $this->zielMail()];
-            $this->vereinCacheLeeren($vid);
-            $info['ziele']++;
         }
         if ($info['coupons'] || $info['ziele']) {
             $this->schreiben(self::MAIL_STAND, $stand);
