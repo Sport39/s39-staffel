@@ -134,7 +134,7 @@ class VerwaltungController extends Controller
             return $response->json(['ok' => true, 'modus' => $ps->mode(), 'heute' => date('Y-m-d'),
                 'ziele' => $ziele, 'preise' => (array)($vw['preise'] ?? []), 'abzeichen' => (array)($vw['abzeichen'] ?? []),
                 'veranstaltungen' => $ver, 'aktionen' => (array)($vw['aktionen'] ?? []),
-                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(), 'duelle' => $pk->duellUebersicht(), 'meilensteine' => $pk->meilensteine(), 'tipps' => (array)($vw['tipps'] ?? []), 'tippStand' => $pk->tippUebersicht(),
+                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(), 'duelle' => $pk->duellUebersicht(), 'meilensteine' => $pk->meilensteine(), 'tipps' => (array)($vw['tipps'] ?? []), 'tippStand' => $pk->tippUebersicht(), 'vereinskonten' => $pk->vereinskonten(),
                 'auffaelligTakt' => (string)($vw['auffaelligTakt'] ?? ''), 'monatsmail' => !empty($vw['monatsmail']),
                 'uebersicht' => $pk->uebersicht(), 'vereine' => $vereine]);
         } catch (\Throwable $e) {
@@ -380,6 +380,50 @@ class VerwaltungController extends Controller
             }
             $pk->vwSpeichern($vw);
             return $response->json(['ok' => true]);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => $e->getMessage()], 500);
+        }
+    }
+
+    /** POST verwaltung/vereinskonto {vereinId, kontaktId}  Ansprechpartner (Hauptkonto) eines Vereins setzen; kontaktId 0 oder leer = entfernen */
+    public function vereinskonto(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $ps, PunkteService $pk)
+    {
+        try {
+            if (!$this->ich($contacts, $ps)) {
+                return $this->nein($response);
+            }
+            $vid = (int)$request->get('vereinId', 0);
+            $roh = trim((string)$request->get('kontaktId', ''));
+            $gibt = false;
+            foreach ($ps->vereine() as $v) {
+                if ((int)$v['id'] === $vid) {
+                    $gibt = true;
+                }
+            }
+            if (!$gibt) {
+                return $response->json(['fehler' => 'Diesen Verein gibt es nicht.'], 400);
+            }
+            if ($roh !== '' && !preg_match('/^\d{1,9}$/', $roh)) {
+                return $response->json(['fehler' => 'Bitte die Kundennummer (Plenty-ID) als Zahl eintragen.'], 400);
+            }
+            $cid = (int)$roh;
+            $name = '';
+            if ($cid > 0) {
+                $name = $ps->kontaktName($cid);
+                if ($name === '') {
+                    return $response->json(['fehler' => 'Einen Kunden mit der Nummer ' . $cid . ' gibt es nicht.'], 400);
+                }
+            }
+            $vw = $pk->vw();
+            $k = (array)($vw['kontakte'] ?? []);
+            if ($cid > 0) {
+                $k[(string)$vid] = $cid;
+            } else {
+                unset($k[(string)$vid]);
+            }
+            $vw['kontakte'] = $k;
+            $pk->vwSpeichern($vw);
+            return $response->json(['ok' => true, 'vereinId' => $vid, 'kontaktId' => $cid, 'name' => $name]);
         } catch (\Throwable $e) {
             return $response->json(['fehler' => $e->getMessage()], 500);
         }

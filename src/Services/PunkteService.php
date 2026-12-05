@@ -2402,10 +2402,9 @@ class PunkteService
     private function vertritt(int $contactId): array
     {
         $out = [];
-        foreach (explode(',', (string)$this->cfg('pkVereinKontakte', '')) as $p) {
-            $t = explode(':', trim($p));
-            if (count($t) === 2 && (int)$t[1] === $contactId && (int)$t[0] > 0) {
-                $out[] = (int)$t[0];
+        foreach ($this->vereinKontakte() as $vk) {
+            if ($vk[1] === $contactId && !in_array($vk[0], $out, true)) {
+                $out[] = $vk[0];
             }
         }
         return $out;
@@ -3409,15 +3408,38 @@ class PunkteService
         return count($neu);
     }
 
-    /** Ansprechpartner je Verein aus pkVereinKontakte "VereinsID:KontaktID,...". @return array [[vereinId, kontaktId], ...] */
+    /**
+     * Ansprechpartner je Verein: aus dem Controllcenter (Reiter Vereinskonten) und aus pkVereinKontakte
+     * "VereinsID:KontaktID,...". @return array [[vereinId, kontaktId], ...] ohne Doppelte
+     */
     private function vereinKontakte(): array
     {
         $out = [];
+        $da = [];
+        foreach ((array)($this->vw()['kontakte'] ?? []) as $vid => $cid) {
+            if ((int)$vid > 0 && (int)$cid > 0 && !isset($da[(int)$vid . ':' . (int)$cid])) {
+                $out[] = [(int)$vid, (int)$cid];
+                $da[(int)$vid . ':' . (int)$cid] = true;
+            }
+        }
         foreach (explode(',', (string)$this->cfg('pkVereinKontakte', '')) as $p) {
             $t = explode(':', trim($p));
-            if (count($t) === 2 && (int)$t[0] > 0 && (int)$t[1] > 0) {
+            if (count($t) === 2 && (int)$t[0] > 0 && (int)$t[1] > 0 && !isset($da[(int)$t[0] . ':' . (int)$t[1]])) {
                 $out[] = [(int)$t[0], (int)$t[1]];
+                $da[(int)$t[0] . ':' . (int)$t[1]] = true;
             }
+        }
+        return $out;
+    }
+
+    /** Fuers Controllcenter: Ansprechpartner je Verein mit Name und Herkunft (controllcenter | plugin). */
+    public function vereinskonten(): array
+    {
+        $cc = (array)($this->vw()['kontakte'] ?? []);
+        $out = [];
+        foreach ($this->vereinKontakte() as $vk) {
+            $ausCc = (int)($cc[(string)$vk[0]] ?? ($cc[$vk[0]] ?? 0)) === $vk[1];
+            $out[] = ['vereinId' => $vk[0], 'kontaktId' => $vk[1], 'name' => $this->punktspiel->kontaktName($vk[1]), 'quelle' => $ausCc ? 'controllcenter' : 'plugin'];
         }
         return $out;
     }
