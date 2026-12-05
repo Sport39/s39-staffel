@@ -99,7 +99,7 @@ class PunktspielController extends Controller
             $name = trim((string)$c->firstName . ' ' . (string)$c->lastName);
             return $response->json(array_merge(['angemeldetImShop' => true, 'kontaktId' => (int)$c->id, 'name' => $name,
                 'privat' => pluginApp(PunktspielService::class)->privatKlasse((int)$c->classId)],
-                $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1')));
+                $punkte->konto((int)$c->id, (string)$c->email, (string)$c->birthdayAt, (string)$request->get('frisch', '') === '1', (string)$request->get('rb', '') === '1')));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
         }
@@ -400,6 +400,79 @@ class PunktspielController extends Controller
         } catch (\Throwable $e) {
             return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
         }
+    }
+
+    /** POST /rest/s39staffel/punktspiel/tipp {spiel, heim, gast}  Tipp abgeben oder aendern (bis zum Anpfiff) */
+    public function tipp(Request $request, Response $response, ContactRepositoryContract $contacts, PunkteService $punkte)
+    {
+        try {
+            $c = $contacts->getContact();
+            if (!($c instanceof Contact)) {
+                return $response->json(['fehler' => 'Bitte melde dich an.'], 401);
+            }
+            $h = (string)$request->get('heim', '');
+            $g = (string)$request->get('gast', '');
+            if (!preg_match('/^\d{1,2}$/', $h) || !preg_match('/^\d{1,2}$/', $g)) {
+                return $response->json(['fehler' => 'Bitte ein Ergebnis zwischen 0 und 99 eingeben.'], 422);
+            }
+            $r = $punkte->tippAbgeben((int)$c->id, substr((string)$request->get('spiel', ''), 0, 40), (int)$h, (int)$g);
+            return $response->json($r, empty($r['ok']) ? 422 : 200);
+        } catch (\Throwable $e) {
+            return $response->json(['fehler' => 'Das hat nicht geklappt.', 'error' => $e->getMessage()], 500);
+        }
+    }
+
+    /** GET /rest/s39staffel/punktspiel/verein/karte?id=  Live-Stand der Vereinskasse als kleine Seite zum Einbinden (iframe) */
+    public function vereinKarte(Request $request, Response $response, PunkteService $punkte)
+    {
+        $kopf = ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'public, max-age=600', 'X-Content-Type-Options' => 'nosniff'];
+        try {
+            $id = (int)$request->get('id', 0);
+            $d = $id > 0 ? $punkte->vereinOeffentlich($id) : [];
+            if (empty($d['aktiv'])) {
+                return $response->make('<!doctype html><meta charset="utf-8"><title>Sport39 Punktspiel</title>', 404, $kopf);
+            }
+            $ziele = [];
+            if (!empty($d['ziele'])) {
+                foreach ((array)$d['ziele'] as $z) {
+                    $ziele[] = ['titel' => (string)$z['titel'], 'stand' => (int)$z['stand'], 'punkte' => (int)$z['punkte'], 'prozent' => (int)$z['prozent']];
+                }
+            } elseif (!empty($d['ziel']) && !empty($d['ziel']['punkte'])) {
+                $ziele[] = ['titel' => (string)$d['ziel']['titel'], 'stand' => max(0, (int)$d['punkte']), 'punkte' => (int)$d['ziel']['punkte'], 'prozent' => (int)($d['ziel']['prozent'] ?? 0)];
+            }
+            $zh = '';
+            foreach (array_slice($ziele, 0, 3) as $z) {
+                $zh .= '<div class="z"><div class="zt"><b>' . $this->h($z['titel']) . '</b><span>' . ($z['prozent'] >= 100 ? 'Geschafft' : $z['prozent'] . ' %') . '</span></div>'
+                    . '<div class="bar"><i style="width:' . max(2, min(100, $z['prozent'])) . '%"></i></div>'
+                    . '<div class="s">' . $this->zahl($z['stand']) . ' von ' . $this->zahl($z['punkte']) . ' Punkten</div></div>';
+            }
+            $punkteJetzt = max(0, (int)$d['punkte']);
+            $html = '<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+                . '<meta name="robots" content="noindex"><title>Sport39 Punktspiel – ' . $this->h($d['name']) . '</title><style>'
+                . 'html,body{margin:0}body{font-family:Arial,Helvetica,sans-serif;background:#151515;color:#fff;padding:16px;box-sizing:border-box}'
+                . '.k{font-size:11px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:#c7cbd1}.n{font-size:17px;font-weight:700;margin:2px 0 10px}'
+                . '.p{font-size:34px;font-weight:800;line-height:1}.p small{font-size:14px;font-weight:700}.s{font-size:12px;color:#c7cbd1;margin-top:3px}'
+                . '.z{margin-top:12px}.zt{display:flex;justify-content:space-between;gap:10px;font-size:13px}.zt span{color:#52C55A;font-weight:700;white-space:nowrap}'
+                . '.bar{height:8px;border-radius:4px;background:#333;overflow:hidden;margin:5px 0 0}.bar i{display:block;height:100%;background:#52C55A}'
+                . 'a.b{display:block;margin-top:16px;background:#E2001A;color:#fff;text-decoration:none;font-weight:700;text-align:center;border-radius:6px;padding:11px 12px;font-size:15px}'
+                . '</style></head><body><div class="k">Sport39 Punktspiel · Vereinskasse</div><div class="n">' . $this->h($d['name']) . '</div>'
+                . '<div class="p">' . $this->zahl($punkteJetzt) . ' <small>Punkte</small></div><div class="s">' . number_format($punkteJetzt / 100, 2, ',', '.') . ' € · '
+                . (int)$d['sammler'] . ((int)$d['sammler'] === 1 ? ' Mitglied sammelt' : ' Mitglieder sammeln') . '</div>' . $zh
+                . '<a class="b" href="https://www.sport39.de/punktspiel/?v=' . $id . '" target="_blank" rel="noopener">Jetzt mitsammeln</a></body></html>';
+            return $response->make($html, 200, $kopf);
+        } catch (\Throwable $e) {
+            return $response->make('<!doctype html><meta charset="utf-8"><title>Sport39 Punktspiel</title>', 500, $kopf);
+        }
+    }
+
+    private function h($t): string
+    {
+        return htmlspecialchars((string)$t, ENT_QUOTES, 'UTF-8');
+    }
+
+    private function zahl($n): string
+    {
+        return number_format((int)$n, 0, ',', '.');
     }
 
     /** POST /rest/s39staffel/punktspiel/wahl {zielId?, bestenliste?}  Sammelziel waehlen / Zustimmung zur Bestenliste im Verein */

@@ -28,7 +28,7 @@ use S39Staffel\Services\PunkteService;
  */
 class VerwaltungController extends Controller
 {
-    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen', 'coupons', 'duelle'];
+    const BEREICHE = ['ziele', 'preise', 'abzeichen', 'veranstaltungen', 'aktionen', 'coupons', 'duelle', 'tipps'];
 
     private function ich(ContactRepositoryContract $contacts, PunktspielService $ps): int
     {
@@ -70,7 +70,7 @@ class VerwaltungController extends Controller
 
     private function neueId(string $bereich, array $liste): string
     {
-        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k', 'coupons' => 'c', 'duelle' => 'd'];
+        $p = ['ziele' => 'z', 'preise' => 'p', 'abzeichen' => 'a', 'veranstaltungen' => 'v', 'aktionen' => 'k', 'coupons' => 'c', 'duelle' => 'd', 'tipps' => 't'];
         return ($p[$bereich] ?? 'x') . date('ymdHis') . count($liste);
     }
 
@@ -117,6 +117,13 @@ class VerwaltungController extends Controller
             $ziele = [];
             foreach ((array)($vw['ziele'] ?? []) as $z) {
                 $z['gesammelt'] = $pk->kassenStand((int)($z['vereinId'] ?? 0));
+                // bei mehreren laufenden Zielen eines Vereins: Stand je Ziel statt Kassenstand
+                foreach ((array)($pk->zieleStand((int)($z['vereinId'] ?? 0))['ziele'] ?? []) as $zs) {
+                    if ((string)$zs['id'] === (string)($z['id'] ?? '')) {
+                        $z['gesammelt'] = (int)$zs['stand'];
+                        $z['jeZiel'] = true;
+                    }
+                }
                 $ziele[] = $z;
             }
             $ver = [];
@@ -127,7 +134,7 @@ class VerwaltungController extends Controller
             return $response->json(['ok' => true, 'modus' => $ps->mode(), 'heute' => date('Y-m-d'),
                 'ziele' => $ziele, 'preise' => (array)($vw['preise'] ?? []), 'abzeichen' => (array)($vw['abzeichen'] ?? []),
                 'veranstaltungen' => $ver, 'aktionen' => (array)($vw['aktionen'] ?? []),
-                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(), 'duelle' => $pk->duellUebersicht(), 'meilensteine' => $pk->meilensteine(),
+                'coupons' => (array)($vw['coupons'] ?? []), 'couponZaehler' => $pk->couponZaehler(), 'mailStand' => $pk->mailStand(), 'duelle' => $pk->duellUebersicht(), 'meilensteine' => $pk->meilensteine(), 'tipps' => (array)($vw['tipps'] ?? []), 'tippStand' => $pk->tippUebersicht(),
                 'auffaelligTakt' => (string)($vw['auffaelligTakt'] ?? ''), 'monatsmail' => !empty($vw['monatsmail']),
                 'uebersicht' => $pk->uebersicht(), 'vereine' => $vereine]);
         } catch (\Throwable $e) {
@@ -200,6 +207,29 @@ class VerwaltungController extends Controller
                 }
                 $e = array_merge($e, ['titel' => $titel, 'text' => $this->txt($request, 'text', 200), 'kuerzel' => mb_substr($this->txt($request, 'kuerzel', 3), 0, 3),
                     'regel' => $regel, 'punkte' => max(0, min(5000, (int)$request->get('punkte', 50)))]);
+            } elseif ($bereich === 'tipps') {
+                $heim = $this->txt($request, 'heim', 60);
+                $gast = $this->txt($request, 'gast', 60);
+                $an = (int)strtotime((string)$request->get('anpfiff', ''));
+                if ($heim === '' || $gast === '' || $an <= 0) {
+                    return $response->json(['fehler' => 'Bitte Heimmannschaft, Gast und Anpfiff (Datum und Uhrzeit) angeben.'], 400);
+                }
+                $st = $pk->tippUebersicht();
+                if ($id !== '' && !empty($st[$id]['fertig'])) {
+                    return $response->json(['fehler' => 'Dieses Spiel ist schon ausgewertet und kann nicht mehr geändert werden.'], 400);
+                }
+                $eh = trim((string)$request->get('ergH', ''));
+                $eg = trim((string)$request->get('ergG', ''));
+                if (($eh === '') !== ($eg === '') || ($eh !== '' && (!preg_match('/^\d{1,2}$/', $eh) || !preg_match('/^\d{1,2}$/', $eg)))) {
+                    return $response->json(['fehler' => 'Bitte das Ergebnis vollständig eintragen (beide Zahlen) oder beide Felder leer lassen.'], 400);
+                }
+                if ($eh !== '' && time() < $an) {
+                    return $response->json(['fehler' => 'Das Ergebnis kann erst nach dem Anpfiff eingetragen werden.'], 400);
+                }
+                if ($id !== '' && isset($alt['anpfiff']) && time() >= (int)strtotime((string)$alt['anpfiff']) && (int)strtotime((string)$alt['anpfiff']) !== $an) {
+                    return $response->json(['fehler' => 'Der Anpfiff kann nach Spielbeginn nicht mehr geändert werden.'], 400);
+                }
+                $e = array_merge($e, ['heim' => $heim, 'gast' => $gast, 'titel' => $heim . ' – ' . $gast, 'anpfiff' => date('c', $an), 'ergH' => $eh, 'ergG' => $eg]);
             } elseif ($bereich === 'duelle') {
                 $a = (int)$request->get('a', 0);
                 $b = (int)$request->get('b', 0);
