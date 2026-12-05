@@ -1287,7 +1287,7 @@ class PunkteService
 
     /* ---------------- Konto ---------------- */
 
-    public function konto(int $contactId, string $email = '', string $geburtstag = '', bool $frisch = false): array
+    public function konto(int $contactId, string $email = '', string $geburtstag = '', bool $frisch = false, bool $rueckblick = false): array
     {
         $tn = $this->teilnehmer($contactId);
         if (!$tn) {
@@ -1397,6 +1397,8 @@ class PunkteService
             'coupons' => $this->couponsFuer($contactId),
             'ersterKauf' => $this->ersterKauf($contactId),
             'stufe' => $this->stufeKonto($contactId, $list),
+            'tippspiel' => $this->tippKonto($contactId),
+            'rueckblick' => $this->rueckblick($contactId, $list, $tn, $rueckblick),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE && $this->ersterKauf($contactId) ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
@@ -1758,6 +1760,303 @@ class PunkteService
             $out[] = ['platz' => count($out) + 1, 'name' => $name, 'punkte' => $e['punkte']];
         }
         return $out;
+    }
+
+    // ---------------------------------------------------------------- Tippspiel
+    const TIPPS = 'punktspiel/tipps/';
+
+    private function tippSieger(): int { return max(0, (int)$this->cfg('pkTippSieger', 20)); }
+    private function tippGenau(): int { return max(0, (int)$this->cfg('pkTippGenau', 200)); }
+
+    /** Ein Spiel aus dem Controllcenter (Bereich tipps) oder leer. */
+    private function tippSpiel(string $id): array
+    {
+        foreach ((array)($this->vw()['tipps'] ?? []) as $t) {
+            if ((string)($t['id'] ?? '') === $id) {
+                return (array)$t;
+            }
+        }
+        return [];
+    }
+
+    /** Tipp abgeben oder aendern: kostenlos, je Spiel ein Tipp, bis zum Anpfiff. */
+    public function tippAbgeben(int $contactId, string $spielId, int $heim, int $gast): array
+    {
+        if (!$this->teilnehmer($contactId)) {
+            return ['fehler' => 'Tippen können nur Teilnehmer am Punktspiel.'];
+        }
+        $t = $this->tippSpiel($spielId);
+        $an = (int)strtotime((string)($t['anpfiff'] ?? ''));
+        if (!$t || empty($t['aktiv']) || $an <= 0) {
+            return ['fehler' => 'Dieses Spiel gibt es nicht mehr.'];
+        }
+        if (time() >= $an) {
+            return ['fehler' => 'Das Spiel hat schon begonnen. Tippen geht nur bis zum Anpfiff.'];
+        }
+        if ($heim < 0 || $gast < 0 || $heim > 99 || $gast > 99) {
+            return ['fehler' => 'Bitte ein Ergebnis zwischen 0 und 99 eingeben.'];
+        }
+        $key = self::TIPPS . $spielId . '.json';
+        $d = $this->lesen($key);
+        $d['tipps'] = (array)($d['tipps'] ?? []);
+        $d['tipps'][(string)$contactId] = ['h' => $heim, 'g' => $gast, 'am' => $this->now()];
+        $this->schreiben($key, $d);
+        return ['ok' => true, 'heim' => $heim, 'gast' => $gast];
+    }
+
+    private function tippTendenz(int $h, int $g): int
+    {
+        return $h > $g ? 1 : ($h < $g ? -1 : 0);
+    }
+
+    /** Punkte fuer einen Tipp: genaues Ergebnis oder richtiger Sieger (bzw. Unentschieden). */
+    private function tippPunkte(array $tipp, int $eh, int $eg): int
+    {
+        $h = (int)($tipp['h'] ?? -1);
+        $g = (int)($tipp['g'] ?? -1);
+        if ($h < 0 || $g < 0) {
+            return 0;
+        }
+        if ($h === $eh && $g === $eg) {
+            return $this->tippGenau();
+        }
+        return $this->tippTendenz($h, $g) === $this->tippTendenz($eh, $eg) ? $this->tippSieger() : 0;
+    }
+
+    /** Tippspiel im Konto: offene Spiele mit eigenem Tipp, dazu die Spiele der letzten 14 Tage mit Ergebnis. */
+    public function tippKonto(int $contactId): array
+    {
+        $out = [];
+        $jetzt = time();
+        foreach ((array)($this->vw()['tipps'] ?? []) as $t) {
+            $an = (int)strtotime((string)($t['anpfiff'] ?? ''));
+            if (empty($t['aktiv']) || $an <= 0 || $an < $jetzt - 14 * 86400) {
+                continue;
+            }
+            $id = (string)($t['id'] ?? '');
+            $meiner = (array)($this->lesen(self::TIPPS . $id . '.json')['tipps'][(string)$contactId] ?? []);
+            $fertig = (string)($t['ergH'] ?? '') !== '' && (string)($t['ergG'] ?? '') !== '';
+            $e = ['id' => $id, 'heim' => (string)($t['heim'] ?? ''), 'gast' => (string)($t['gast'] ?? ''), 'anpfiff' => date('c', $an),
+                'offen' => $jetzt < $an, 'tipp' => $meiner ? ['heim' => (int)$meiner['h'], 'gast' => (int)$meiner['g']] : null,
+                'ergebnis' => $fertig ? ['heim' => (int)$t['ergH'], 'gast' => (int)$t['ergG']] : null, 'punkte' => 0];
+            if ($fertig && $meiner) {
+                $e['punkte'] = $this->tippPunkte($meiner, (int)$t['ergH'], (int)$t['ergG']);
+            }
+            $out[] = $e;
+        }
+        usort($out, function ($a, $b) {
+            return strcmp((string)$a['anpfiff'], (string)$b['anpfiff']);
+        });
+        return ['spiele' => $out, 'sieger' => $this->tippSieger(), 'genau' => $this->tippGenau()];
+    }
+
+    /** Stand je Spiel fuers Controllcenter: Zahl der Tipps, ausgewertet, vergebene Punkte. */
+    public function tippUebersicht(): array
+    {
+        $st = (array)($this->lesen(self::TIPPS . 'stand.json')['spiele'] ?? []);
+        $out = [];
+        foreach ((array)($this->vw()['tipps'] ?? []) as $t) {
+            $id = (string)($t['id'] ?? '');
+            $out[$id] = ['tipps' => count((array)($this->lesen(self::TIPPS . $id . '.json')['tipps'] ?? [])), 'fertig' => isset($st[$id]),
+                'punkte' => (int)($st[$id]['punkte'] ?? 0), 'genau' => (int)($st[$id]['genau'] ?? 0), 'richtig' => (int)($st[$id]['richtig'] ?? 0)];
+        }
+        return $out;
+    }
+
+    /** Laeuft im Lauf: Spiele mit eingetragenem Ergebnis einmal auswerten und Punkte gutschreiben. */
+    public function tippAuswerten(): int
+    {
+        $n = 0;
+        try {
+            $stand = $this->lesen(self::TIPPS . 'stand.json');
+            $stand['spiele'] = (array)($stand['spiele'] ?? []);
+            $neu = false;
+            foreach ((array)($this->vw()['tipps'] ?? []) as $t) {
+                $id = (string)($t['id'] ?? '');
+                if ($id === '' || empty($t['aktiv']) || isset($stand['spiele'][$id])) {
+                    continue;
+                }
+                if ((string)($t['ergH'] ?? '') === '' || (string)($t['ergG'] ?? '') === '' || time() < (int)strtotime((string)($t['anpfiff'] ?? ''))) {
+                    continue;
+                }
+                $info = ['am' => $this->now(), 'tipps' => 0, 'richtig' => 0, 'genau' => 0, 'punkte' => 0];
+                $name = (string)($t['heim'] ?? '') . ' – ' . (string)($t['gast'] ?? '');
+                foreach ((array)($this->lesen(self::TIPPS . $id . '.json')['tipps'] ?? []) as $cid => $tipp) {
+                    $cid = (int)$cid;
+                    $info['tipps']++;
+                    $p = $this->tippPunkte((array)$tipp, (int)$t['ergH'], (int)$t['ergG']);
+                    if ($p <= 0 || $cid <= 0 || !$this->teilnehmer($cid)) {
+                        continue;
+                    }
+                    $genau = $p === $this->tippGenau() && (int)$tipp['h'] === (int)$t['ergH'] && (int)$tipp['g'] === (int)$t['ergG'];
+                    $info[$genau ? 'genau' : 'richtig']++;
+                    $ref = 'tipp:' . $id;
+                    if ($this->findRef($cid, $ref) === null) {
+                        $this->book(['contactId' => $cid, 'art' => 'aktion', 'punkte' => $p, 'status' => 'frei', 'ref' => $ref,
+                            'text' => 'Tippspiel ' . $name . ($genau ? ': genaues Ergebnis' : ': richtig getippt')]);
+                        $info['punkte'] += $p;
+                        $n++;
+                    }
+                }
+                $stand['spiele'][$id] = $info;
+                $neu = true;
+            }
+            if ($neu) {
+                $this->schreiben(self::TIPPS . 'stand.json', $stand);
+            }
+        } catch (\Throwable $e) {
+            $this->err('tippAuswerten', $e);
+        }
+        return $n;
+    }
+
+    // ---------------------------------------------------------------- Saisonrueckblick
+    /**
+     * Persoenlicher Rueckblick auf eine Saison (1.7.–30.6.). Gezeigt vom 15.6. bis 31.7.: bis zum 30.6. die laufende,
+     * im Juli die abgelaufene Saison. $immer = Vorschau ausserhalb dieses Zeitraums (laufende Saison).
+     */
+    public function rueckblick(int $contactId, array $list, array $tn, bool $immer = false): array
+    {
+        $m = (int)date('n');
+        $t = (int)date('j');
+        $zeigen = ($m === 6 && $t >= 15) || $m === 7;
+        if (!$zeigen && !$immer) {
+            return ['zeigen' => false];
+        }
+        $saison = $m === 7 ? $this->saison(time()) - 1 : $this->saison(time());
+        $gesammelt = 0;
+        $einkaeufe = 0;
+        $verein = 0;
+        $eingeloest = 0;
+        $abzeichen = 0;
+        foreach ($list as $b) {
+            $z = strtotime((string)$b->createdAt);
+            if (!$z || $this->saison($z) !== $saison || $b->status === 'storniert') {
+                continue;
+            }
+            if ($b->art === 'einloesen' && (int)$b->punkte < 0) {
+                $eingeloest += -(int)$b->punkte;
+            }
+            if ($b->art === 'ueberlassen' && (int)$b->punkte < 0) {
+                $verein += -(int)$b->punkte;
+            }
+            if ((int)$b->punkte <= 0 || in_array($b->art, ['einloesen', 'erstattung', 'ueberlassen', 'verfall', 'rueckgabe', 'korrektur'], true)) {
+                continue;
+            }
+            $gesammelt += (int)$b->punkte;
+            if ($b->art === 'kauf') {
+                $einkaeufe++;
+            }
+            if (strpos((string)$b->ref, 'abzeichen:') === 0) {
+                $abzeichen++;
+            }
+        }
+        $vid = (int)($tn['vereinId'] ?? 0);
+        if ($vid > 0) {
+            foreach ($this->vereinsbuchungen($vid) as $b) {
+                $z = strtotime((string)$b->createdAt);
+                if ((int)$b->contactId === $contactId && $b->art === 'verein' && $b->status === 'frei' && (int)$b->punkte > 0 && $z && $this->saison($z) === $saison) {
+                    $verein += (int)$b->punkte;
+                }
+            }
+        }
+        $stufe = $this->stufe($contactId, $list);
+        return ['zeigen' => true, 'saison' => $saison . '/' . substr((string)($saison + 1), 2), 'gesammelt' => $gesammelt, 'einkaeufe' => $einkaeufe,
+            'verein' => $verein, 'vereinName' => (string)($tn['vereinName'] ?? ''), 'eingeloest' => $eingeloest, 'abzeichen' => $abzeichen,
+            'stufe' => (string)($stufe['name'] ?? '')];
+    }
+
+    // ---------------------------------------------------------------- Bewertungspunkte
+    private function bewertungPunkte(): int { return max(0, (int)$this->cfg('pkBewertung', 25)); }
+
+    /**
+     * Einmal am Tag: freigegebene Artikelbewertungen der letzten Tage durchgehen und je Teilnehmer und Artikel
+     * einmal pkBewertung Punkte gutschreiben (hoechstens 10 Bewertungen je Teilnehmer und Jahr).
+     * Liefert auch eine Diagnose, weil der Aufbau der Bewertungsdaten nicht dokumentiert ist.
+     */
+    public function bewertungLauf(bool $nurDiagnose = false): array
+    {
+        $info = ['gelesen' => 0, 'gebucht' => 0, 'ohneKontakt' => 0, 'ohneArtikel' => 0, 'fehler' => '', 'muster' => null];
+        if ($this->bewertungPunkte() <= 0 && !$nurDiagnose) {
+            return $info;
+        }
+        try {
+            $repo = pluginApp(\Plenty\Modules\Feedback\Contracts\FeedbackRepositoryContract::class);
+            $seiten = [];
+            $this->auth->processUnguarded(function () use ($repo, &$seiten) {
+                $alle = [];
+                for ($seite = 1; $seite <= 4; $seite++) {
+                    $r = $repo->listFeedbacks($seite, 50, [], ['isVisible' => 1]);
+                    $a = json_decode(json_encode($r), true);
+                    $eintraege = (array)($a['entries'] ?? ($a['feedbacks'] ?? []));
+                    foreach ($eintraege as $e) {
+                        $alle[] = $e;
+                    }
+                    if (count($eintraege) < 50) {
+                        break;
+                    }
+                }
+                $seiten = $alle;
+            });
+            $jahr = date('Y');
+            foreach ((array)$seiten as $f) {
+                $f = (array)$f;
+                $info['gelesen']++;
+                if ($info['muster'] === null) {
+                    $info['muster'] = array_keys($f);
+                }
+                if ($nurDiagnose) {
+                    continue;
+                }
+                $cid = 0;
+                $src = (array)($f['sourceRelation'] ?? []);
+                foreach ($src as $q) {
+                    if ((string)($q['feedbackRelationType'] ?? ($q['sourceRelationType'] ?? '')) === 'contact') {
+                        $cid = (int)($q['feedbackRelationSourceId'] ?? ($q['sourceRelationValue'] ?? 0));
+                    }
+                }
+                $cid = $cid ?: (int)($f['sourceRelationValue'] ?? 0);
+                $ziel = '';
+                foreach ((array)($f['targetRelation'] ?? []) as $q) {
+                    $ziel = (string)($q['feedbackRelationTargetId'] ?? ($q['targetRelationValue'] ?? ''));
+                }
+                $ziel = $ziel !== '' ? $ziel : (string)($f['targetRelationValue'] ?? '');
+                if ($cid <= 0) {
+                    $info['ohneKontakt']++;
+                    continue;
+                }
+                if ($ziel === '') {
+                    $info['ohneArtikel']++;
+                    continue;
+                }
+                if (isset($f['isVisible']) && empty($f['isVisible'])) {
+                    continue;
+                }
+                if (!$this->teilnehmer($cid)) {
+                    continue;
+                }
+                $ref = 'bewertung:' . $ziel;
+                if ($this->findRef($cid, $ref) !== null) {
+                    continue;
+                }
+                $imJahr = 0;
+                foreach ($this->buchungen($cid) as $b) {
+                    if (strpos((string)$b->ref, 'bewertung:') === 0 && substr((string)$b->createdAt, 0, 4) === $jahr) {
+                        $imJahr++;
+                    }
+                }
+                if ($imJahr >= 10) {
+                    continue;
+                }
+                $this->book(['contactId' => $cid, 'art' => 'aktion', 'punkte' => $this->bewertungPunkte(), 'status' => 'frei', 'ref' => $ref,
+                    'text' => 'Danke für deine Artikelbewertung']);
+                $info['gebucht']++;
+            }
+        } catch (\Throwable $e) {
+            $info['fehler'] = substr($e->getMessage(), 0, 200);
+            $this->err('bewertungLauf', $e);
+        }
+        return $info;
     }
 
     /** Stand einer Vereinskasse: frei verfuegbar, in dieser Saison gesammelt, Sammler. */
@@ -2785,10 +3084,12 @@ class PunkteService
         $sweepVon = (string)($last['sweepBis'] ?? '');
         $sweepBis = $this->now();
         $nachgebucht = $this->neueAuftraegeNachbuchen($sweepVon);
+        $this->tippAuswerten();
         // einmal am Tag: Geburtstagspunkte, Verfall und Verfall-Erinnerung (auch fuer Kunden, die ihr Konto nicht oeffnen)
         $tagesInfo = (array)($last['tag'] ?? []);
         if ((string)($tagesInfo['datum'] ?? '') !== date('Y-m-d')) {
             $tagesInfo = ['datum' => date('Y-m-d')];
+            $tagesInfo['bewertung'] = $this->bewertungLauf();
             try {
                 $tagesInfo['geburtstage'] = $this->geburtstagLauf();
             } catch (\Throwable $e) {

@@ -738,6 +738,30 @@
             "defaultValue": "0"
           }
         },
+        "pkTippSieger": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Tippspiel – Punkte fuer den richtigen Sieger bzw. das richtige Unentschieden (0 = aus)",
+          "options": {
+            "defaultValue": "20"
+          }
+        },
+        "pkTippGenau": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Tippspiel – Punkte fuer das genaue Ergebnis",
+          "options": {
+            "defaultValue": "200"
+          }
+        },
+        "pkBewertung": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Punkte je freigegebener Artikelbewertung, je Artikel einmal, hoechstens 10 im Jahr (0 = aus)",
+          "options": {
+            "defaultValue": "25"
+          }
+        },
         "pkWerbenVerein": {
           "type": "text",
           "required": false,
