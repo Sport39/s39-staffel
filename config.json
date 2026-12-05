@@ -754,14 +754,6 @@
             "defaultValue": "200"
           }
         },
-        "pkBewertung": {
-          "type": "text",
-          "required": false,
-          "label": "Punktspiel: Punkte je freigegebener Artikelbewertung, je Artikel einmal, hoechstens 10 im Jahr (0 = aus)",
-          "options": {
-            "defaultValue": "25"
-          }
-        },
         "pkWerbenVerein": {
           "type": "text",
           "required": false,
