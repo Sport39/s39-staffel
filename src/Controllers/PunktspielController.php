@@ -252,7 +252,7 @@ class PunktspielController extends Controller
         }
     }
 
-    /** POST /rest/s39staffel/punktspiel/testaufraeumen {seit}  nur Testkontakte im Testmodus */
+    /** POST /rest/s39staffel/punktspiel/testaufraeumen {seit, alles}  nur Testkontakte im Testmodus; alles=1 loescht alle Buchungen des Testkontakts seit dem Datum (Kunde und Vereinsanteil) */
     public function testaufraeumen(Request $request, Response $response, ContactRepositoryContract $contacts, PunktspielService $service, PunkteService $punkte)
     {
         try {
@@ -260,7 +260,7 @@ class PunktspielController extends Controller
             if (!($c instanceof Contact) || $service->mode() !== 'test' || !$service->allowed((int)$c->id)) {
                 return $response->json(['error' => 'nur Testkontakt im Testmodus'], 403);
             }
-            return $response->json($punkte->testAufraeumen((int)$c->id, (string)$request->get('seit', '')));
+            return $response->json($punkte->testAufraeumen((int)$c->id, (string)$request->get('seit', ''), (string)$request->get('alles', '') === '1'));
         } catch (\Throwable $e) {
             return $response->json(['error' => $e->getMessage()], 500);
         }
