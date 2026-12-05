@@ -744,6 +744,12 @@ class PunkteService
             $zusatz['punkte'] += $this->abholPunkte();
             $zusatz['titel'][] = 'Abholung im Laden';
         }
+        $stufeName = [];
+        $stufePlus = $this->stufePunkte($cid, $wert, $stufeName);
+        if ($stufePlus > 0) {
+            $zusatz['punkte'] += $stufePlus;
+            $zusatz['titel'][] = $stufeName[0];
+        }
         $text = 'Einkauf ' . $orderId;
         if ($zusatz['punkte'] > 0) {
             $p += $zusatz['punkte'];
@@ -1385,8 +1391,99 @@ class PunkteService
             'abzeichen' => $abz,
             'coupons' => $this->couponsFuer($contactId),
             'ersterKauf' => $this->ersterKauf($contactId),
+            'stufe' => $this->stufe($contactId, $list),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE && $this->ersterKauf($contactId) ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
+    }
+
+    /* ---------------- Stufen ---------------- */
+
+    /**
+     * Stufen aus pkStufen: "abPunkte:Name:PunkteJeEuro,..." (leer = aus).
+     * Massgeblich sind die in den letzten 12 Monaten gesammelten Punkte.
+     */
+    public function stufenListe(): array
+    {
+        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga:2,1000:Landesliga:2,3000:Bundesliga:2.5'));
+        $out = [];
+        if ($roh === '' || $roh === 'aus') {
+            return $out;
+        }
+        foreach (explode(',', $roh) as $teil) {
+            $t = explode(':', trim($teil));
+            if (count($t) < 2 || trim((string)$t[1]) === '') {
+                continue;
+            }
+            $satz = isset($t[2]) ? (float)str_replace(',', '.', (string)$t[2]) : (float)$this->rate();
+            $out[] = ['ab' => max(0, (int)$t[0]), 'name' => trim((string)$t[1]), 'proEuro' => max((float)$this->rate(), $satz)];
+        }
+        usort($out, function ($a, $b) {
+            return $a['ab'] <=> $b['ab'];
+        });
+        return $out;
+    }
+
+    /** In den letzten 12 Monaten gesammelte Punkte (ohne Einloesen, Uebertragen, Verfall, Korrekturen, Stornos). */
+    public function gesammelt(int $contactId, array $list = null): int
+    {
+        if ($list === null) {
+            $list = $this->buchungen($contactId);
+        }
+        $ab = strtotime('-12 months');
+        $summe = 0;
+        foreach ($list as $b) {
+            if ($b->status === 'storniert' || (int)$b->punkte <= 0) {
+                continue;
+            }
+            if (in_array($b->art, ['einloesen', 'erstattung', 'ueberlassen', 'verfall', 'rueckgabe', 'korrektur'], true)) {
+                continue;
+            }
+            if (strtotime((string)$b->createdAt) < $ab) {
+                continue;
+            }
+            $summe += (int)$b->punkte;
+        }
+        return $summe;
+    }
+
+    /** Aktuelle Stufe eines Teilnehmers samt naechster Stufe. 'aktiv' = false, wenn Stufen ausgeschaltet sind. */
+    public function stufe(int $contactId, array $list = null): array
+    {
+        $stufen = $this->stufenListe();
+        if (!$stufen) {
+            return ['aktiv' => false];
+        }
+        $gesamt = $this->gesammelt($contactId, $list);
+        $i = 0;
+        foreach ($stufen as $k => $st) {
+            if ($gesamt >= $st['ab']) {
+                $i = $k;
+            }
+        }
+        $naechste = null;
+        if (isset($stufen[$i + 1])) {
+            $naechste = ['name' => $stufen[$i + 1]['name'], 'ab' => $stufen[$i + 1]['ab'], 'proEuro' => $stufen[$i + 1]['proEuro'],
+                'fehlen' => max(0, $stufen[$i + 1]['ab'] - $gesamt)];
+        }
+        return ['aktiv' => true, 'index' => $i, 'name' => $stufen[$i]['name'], 'ab' => $stufen[$i]['ab'], 'proEuro' => $stufen[$i]['proEuro'],
+            'gesammelt' => $gesamt, 'naechste' => $naechste, 'stufen' => $stufen];
+    }
+
+    /** Zusatzpunkte der Stufe fuer einen Einkauf (ueber den normalen Satz hinaus). */
+    private function stufePunkte(int $contactId, float $wert, array &$name): int
+    {
+        $name = [];
+        try {
+            $st = $this->stufe($contactId);
+            if (empty($st['aktiv']) || (float)$st['proEuro'] <= (float)$this->rate()) {
+                return 0;
+            }
+            $name[] = 'Stufe ' . $st['name'];
+            return max(0, (int)floor(floor($wert) * ((float)$st['proEuro'] - (float)$this->rate())));
+        } catch (\Throwable $e) {
+            $this->err('stufe', $e);
+            return 0;
+        }
     }
 
     /* ---------------- Vereinsbausteine ---------------- */
