@@ -195,7 +195,7 @@ class VerwaltungController extends Controller
             } elseif ($bereich === 'abzeichen') {
                 $regel = $this->txt($request, 'regel', 40);
                 $titel = $this->txt($request, 'titel', 60);
-                if ($titel === '' || !preg_match('/^(kaeufe|veranstaltung|werben)(:\d{1,3})?$|^(profil|verein|stempel)$/', $regel)) {
+                if ($titel === '' || !preg_match('/^(kaeufe|veranstaltung|werben|stufe)(:\d{1,3})?$|^(profil|verein|stempel)$/', $regel)) {
                     return $response->json(['fehler' => 'Bitte Name und Bedingung angeben.'], 400);
                 }
                 $e = array_merge($e, ['titel' => $titel, 'text' => $this->txt($request, 'text', 200), 'kuerzel' => mb_substr($this->txt($request, 'kuerzel', 3), 0, 3),
