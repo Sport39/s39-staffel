@@ -727,7 +727,7 @@
           "required": false,
           "label": "Punktspiel: Stufen 'ab Punkten:Name' nach den in 12 Monaten gesammelten Punkten (leer = aus; optional dritter Wert ':Punkte je Euro')",
           "options": {
-            "defaultValue": "0:Kreisliga,1000:Landesliga,3000:Bundesliga"
+            "defaultValue": "0:Kreisliga,500:Landesliga,1000:Verbandsliga,2000:Oberliga,3500:Regionalliga,5000:Bundesliga,7500:Europapokal,10000:Königsklasse"
           }
         },
         "pkStufeAufstiegTage": {
