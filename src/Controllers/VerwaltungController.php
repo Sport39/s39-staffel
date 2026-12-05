@@ -117,6 +117,13 @@ class VerwaltungController extends Controller
             $ziele = [];
             foreach ((array)($vw['ziele'] ?? []) as $z) {
                 $z['gesammelt'] = $pk->kassenStand((int)($z['vereinId'] ?? 0));
+                // bei mehreren laufenden Zielen eines Vereins: Stand je Ziel statt Kassenstand
+                foreach ((array)($pk->zieleStand((int)($z['vereinId'] ?? 0))['ziele'] ?? []) as $zs) {
+                    if ((string)$zs['id'] === (string)($z['id'] ?? '')) {
+                        $z['gesammelt'] = (int)$zs['stand'];
+                        $z['jeZiel'] = true;
+                    }
+                }
                 $ziele[] = $z;
             }
             $ver = [];
