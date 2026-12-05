@@ -1477,7 +1477,7 @@ class PunkteService
 
     const STUFE_STAND = 'punktspiel/stufe/';
 
-    private function aufstiegTage(): int { return max(0, (int)$this->cfg('pkStufeAufstiegTage', 7)); }
+    private function aufstiegTage(): int { return max(0, (int)$this->cfg('pkStufeAufstiegTage', 0)); }
 
     /**
      * Hoechste bisher erreichte Stufe je Teilnehmer merken. Bei einem Aufstieg beginnt die Zeit der doppelten Punkte

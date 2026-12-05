@@ -733,9 +733,9 @@
         "pkStufeAufstiegTage": {
           "type": "text",
           "required": false,
-          "label": "Punktspiel: Tage mit doppelten Punkten nach dem Aufstieg in eine hoehere Stufe (0 = aus)",
+          "label": "Punktspiel: Tage mit doppelten Punkten nach dem Aufstieg in eine hoehere Stufe (0 = aus; zurueckgestellt, Aufstieg bringt ein Abzeichen)",
           "options": {
-            "defaultValue": "7"
+            "defaultValue": "0"
           }
         },
         "pkWerbenVerein": {
