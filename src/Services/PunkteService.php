@@ -1410,7 +1410,7 @@ class PunkteService
      */
     public function stufenListe(): array
     {
-        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga,1000:Landesliga,3000:Bundesliga'));
+        $roh = trim((string)$this->cfg('pkStufen', '0:Kreisliga,500:Landesliga,1000:Verbandsliga,2000:Oberliga,3500:Regionalliga,5000:Bundesliga,7500:Europapokal,10000:Königsklasse'));
         $out = [];
         if ($roh === '' || $roh === 'aus') {
             return $out;
@@ -1477,7 +1477,7 @@ class PunkteService
 
     const STUFE_STAND = 'punktspiel/stufe/';
 
-    private function aufstiegTage(): int { return max(0, (int)$this->cfg('pkStufeAufstiegTage', 7)); }
+    private function aufstiegTage(): int { return max(0, (int)$this->cfg('pkStufeAufstiegTage', 0)); }
 
     /**
      * Hoechste bisher erreichte Stufe je Teilnehmer merken. Bei einem Aufstieg beginnt die Zeit der doppelten Punkte
