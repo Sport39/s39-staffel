@@ -745,10 +745,10 @@ class PunkteService
             $zusatz['titel'][] = 'Abholung im Laden';
         }
         $stufeName = [];
-        $stufePlus = $this->stufePunkte($cid, $wert, $stufeName);
+        $stufePlus = $this->stufePunkte($cid, $wert, $stufeName, (int)strtotime($created));
         if ($stufePlus > 0) {
             $zusatz['punkte'] += $stufePlus;
-            $zusatz['titel'][] = $stufeName[0];
+            $zusatz['titel'] = array_merge($zusatz['titel'], $stufeName);
         }
         $text = 'Einkauf ' . $orderId;
         if ($zusatz['punkte'] > 0) {
@@ -759,6 +759,11 @@ class PunkteService
         $this->book(['contactId' => $cid, 'vereinId' => (int)($tn['vereinId'] ?? 0), 'art' => 'kauf', 'punkte' => $p,
             'status' => 'vorgemerkt', 'orderId' => $orderId, 'ref' => $ref, 'betrag' => $wert, 'freiAb' => $frei,
             'createdAt' => date('c', strtotime($created)), 'text' => $text]);
+        try {
+            $this->stufeStand($cid); // Aufstieg durch diesen Einkauf festhalten
+        } catch (\Throwable $e) {
+            $this->err('stufeStand', $e);
+        }
         $mail = $this->mailinfo($cid, $orderId, $p);
         return ['ok' => true, 'contact' => $cid, 'punkte' => $p, 'wert' => $wert, 'aktion' => $zusatz, 'mailinfo' => $mail];
     }
@@ -1391,7 +1396,7 @@ class PunkteService
             'abzeichen' => $abz,
             'coupons' => $this->couponsFuer($contactId),
             'ersterKauf' => $this->ersterKauf($contactId),
-            'stufe' => $this->stufe($contactId, $list),
+            'stufe' => $this->stufeKonto($contactId, $list),
             'einloesbarEuro' => $frei >= self::AB_PUNKTE && $this->ersterKauf($contactId) ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
         ];
     }
@@ -1470,21 +1475,87 @@ class PunkteService
             'gesammelt' => $gesamt, 'naechste' => $naechste, 'stufen' => $stufen];
     }
 
-    /** Zusatzpunkte der Stufe fuer einen Einkauf (ueber den normalen Satz hinaus). */
-    private function stufePunkte(int $contactId, float $wert, array &$name): int
+    const STUFE_STAND = 'punktspiel/stufe/';
+
+    private function aufstiegTage(): int { return max(0, (int)$this->cfg('pkStufeAufstiegTage', 7)); }
+
+    /**
+     * Hoechste bisher erreichte Stufe je Teilnehmer merken. Bei einem Aufstieg beginnt die Zeit der doppelten Punkte
+     * (pkStufeAufstiegTage). Es zaehlt nur ein Aufstieg ueber die bisher hoechste Stufe hinaus, damit Absteigen und
+     * erneutes Aufsteigen keine weitere Aktionszeit ausloest.
+     */
+    public function stufeStand(int $contactId, array $list = null): array
+    {
+        $st = $this->stufe($contactId, $list);
+        if (empty($st['aktiv'])) {
+            return ['max' => 0, 'aufstieg' => '', 'name' => '', 'bis' => '', 'laeuft' => false];
+        }
+        $key = self::STUFE_STAND . $contactId . '.json';
+        $s = $this->lesen($key);
+        $max = isset($s['max']) ? (int)$s['max'] : -1;
+        $index = (int)$st['index'];
+        if ($index > $max) {
+            $s = ['max' => $index, 'aufstieg' => $index > 0 ? $this->now() : '', 'name' => $index > 0 ? (string)$st['name'] : ''];
+            $this->schreiben($key, $s);
+        }
+        $auf = (string)($s['aufstieg'] ?? '');
+        $bis = '';
+        $laeuft = false;
+        if ($auf !== '' && $this->aufstiegTage() > 0) {
+            $ende = strtotime($auf) + $this->aufstiegTage() * 86400;
+            $bis = date('c', $ende);
+            $laeuft = time() <= $ende;
+        }
+        return ['max' => (int)($s['max'] ?? 0), 'aufstieg' => $auf, 'name' => (string)($s['name'] ?? ''), 'bis' => $bis, 'laeuft' => $laeuft];
+    }
+
+    /** Stufe fuer die Kontoanzeige, ergaenzt um den Aufstieg (doppelte Punkte bis ...). */
+    public function stufeKonto(int $contactId, array $list = null): array
+    {
+        $st = $this->stufe($contactId, $list);
+        if (empty($st['aktiv'])) {
+            return $st;
+        }
+        try {
+            $stand = $this->stufeStand($contactId, $list);
+            $st['aufstieg'] = ['seit' => $stand['aufstieg'], 'bis' => $stand['bis'], 'laeuft' => $stand['laeuft'], 'name' => $stand['name'],
+                'tage' => $this->aufstiegTage(), 'faktor' => 2];
+        } catch (\Throwable $e) {
+            $this->err('stufeKonto', $e);
+        }
+        return $st;
+    }
+
+    /**
+     * Zusatzpunkte aus den Stufen fuer einen Einkauf: doppelte Punkte in der Woche nach einem Aufstieg,
+     * dazu ein hoeherer Satz der Stufe, falls in pkStufen hinterlegt (derzeit nicht genutzt).
+     */
+    private function stufePunkte(int $contactId, float $wert, array &$name, int $zeit = 0): int
     {
         $name = [];
+        $plus = 0;
         try {
             $st = $this->stufe($contactId);
-            if (empty($st['aktiv']) || (float)$st['proEuro'] <= (float)$this->rate()) {
+            if (empty($st['aktiv'])) {
                 return 0;
             }
-            $name[] = 'Stufe ' . $st['name'];
-            return max(0, (int)floor(floor($wert) * ((float)$st['proEuro'] - (float)$this->rate())));
+            if ((float)$st['proEuro'] > (float)$this->rate()) {
+                $plus += max(0, (int)floor(floor($wert) * ((float)$st['proEuro'] - (float)$this->rate())));
+                $name[] = 'Stufe ' . $st['name'];
+            }
+            $stand = $this->stufeStand($contactId);
+            if ($stand['aufstieg'] !== '' && $this->aufstiegTage() > 0) {
+                $t = $zeit > 0 ? $zeit : time();
+                $von = strtotime((string)$stand['aufstieg']);
+                if ($t >= $von && $t <= $von + $this->aufstiegTage() * 86400) {
+                    $plus += (int)floor($wert) * $this->rate();
+                    $name[] = 'doppelte Punkte nach dem Aufstieg (' . $stand['name'] . ')';
+                }
+            }
         } catch (\Throwable $e) {
             $this->err('stufe', $e);
-            return 0;
         }
+        return $plus;
     }
 
     /* ---------------- Vereinsbausteine ---------------- */
@@ -4261,6 +4332,8 @@ class PunkteService
                 $hat[substr($r, 10)] = (string)$b->createdAt;
             }
         }
+        // Regel 'stufe:N': hoechste erreichte Stufe (1 = zweite Stufe usw.)
+        $n['stufe'] = (int)($this->lesen(self::STUFE_STAND . $contactId . '.json')['max'] ?? 0);
         $out = [];
         foreach ($def as $a) {
             $id = (string)($a['id'] ?? '');

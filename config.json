@@ -730,6 +730,14 @@
             "defaultValue": "0:Kreisliga,1000:Landesliga,3000:Bundesliga"
           }
         },
+        "pkStufeAufstiegTage": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Tage mit doppelten Punkten nach dem Aufstieg in eine hoehere Stufe (0 = aus)",
+          "options": {
+            "defaultValue": "7"
+          }
+        },
         "pkWerbenVerein": {
           "type": "text",
           "required": false,
