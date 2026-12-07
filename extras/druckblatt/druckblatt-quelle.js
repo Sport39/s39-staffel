@@ -212,6 +212,11 @@
   var DRUCK_SHOP = 'https://www.sport39.de/rest/s39staffel/druck?ref=';
   var DRUCK_REF = /\(Druck-Ref ([A-Za-z0-9_-]{8,40})\)/;
   var druckErr = '';
+  // Kundenvorschau aus dem Designer (ab 07.12.2026): „(Ref …)“ im Logo-Merkmal, Bilder Druckvorschau_*.png im Plugin
+  var PREV_REF = /\s*\(Ref ([A-Za-z0-9_-]{4,40})\)/;
+  var PREV_URL = 'https://www.sport39.de/rest/s39staffel/file?ref=';
+  var PREV_NAME = { front: 'Vorderseite', back: 'Rueckseite', pants: 'Hose' };
+  function takeRef(g, f) { var m = String(g[f] || '').match(PREV_REF); if (m) { g.prevRef = g.prevRef || m[1]; g[f] = String(g[f]).replace(PREV_REF, '').trim(); } }
   function firstVal(i, pid) { return String(((i.op[pid] || [])[0] || {}).v || ''); }
   function druckRef(top) {
     druckErr = '';
@@ -319,6 +324,8 @@
           g.txt = sortSizes(Object.keys(g.names)).map(function (s) { return g.names[s].length + ' × ' + s + ' (' + g.names[s].join(', ') + ')'; });
         }
         // Druckposition zerlegen
+        takeRef(g, 'logoInfo'); takeRef(g, 'pos');
+        g.txt = g.txt.map(function (t) { var m = String(t).match(PREV_REF); if (m) { g.prevRef = g.prevRef || m[1]; } return String(t).replace(PREV_REF, ''); }).filter(function (t) { return t !== ''; });
         var parts = String(g.pos).split(/\s*\|\s*/);
         g.posName = parts[0] || '';
         parts.slice(1).forEach(function (x) {
@@ -444,11 +451,14 @@
       keys.forEach(function (k) {
         var sg = shirtGroups[k] || {};
         var views = {}; byShirt[k].forEach(function (g) { (views[g.lage.view] = views[g.lage.view] || []).push(g); });
+        var pref = ''; byShirt[k].forEach(function (g) { pref = pref || g.prevRef || ''; });
         h += '<div class="card"><h3>' + esc(k) + '</h3><div class="views">';
         ['front', 'back', 'pants'].forEach(function (v) {
           if (!views[v]) return;
           var img = v === 'front' ? sg.front : v === 'back' ? sg.back : sg.front;
-          h += '<div class="view"><div class="stage">' + (img ? '<img src="' + esc(img) + '" alt="">' : '<div class="sil">' + SIL + '</div>');
+          var vName = v === 'front' ? 'Vorderseite' : v === 'back' ? 'Rückseite' : 'Hose';
+          if (pref) { h += '<div class="view kv"><div class="stage"><img src="' + esc(PREV_URL + encodeURIComponent(pref) + '&name=Druckvorschau_' + PREV_NAME[v] + '.png') + '" alt="" onerror="var k=this.closest(\'.kv\');k.nextElementSibling.style.display=\'\';k.remove()"></div><p><b>' + vName + '</b> · Kundenvorschau aus dem Designer</p></div>'; }
+          h += '<div class="view"' + (pref ? ' style="display:none"' : '') + '><div class="stage">' + (img ? '<img src="' + esc(img) + '" alt="">' : '<div class="sil">' + SIL + '</div>');
           views[v].forEach(function (g) {
             var L = g.lage;
             if (g.isLogo) {
