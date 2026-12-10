@@ -714,6 +714,22 @@
             "defaultValue": "newsletter"
           }
         },
+        "pkStart": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Starttag JJJJ-MM-TT. Davor ist die Anmeldung moeglich (Voranmeldung, Mitgliederpreis gilt), Punkte und Zusatzpunkte gibt es erst ab diesem Tag",
+          "options": {
+            "defaultValue": "2027-01-01"
+          }
+        },
+        "pkStartTester": {
+          "type": "text",
+          "required": false,
+          "label": "Punktspiel: Kontakt-IDs, fuer die das Punktspiel schon vor dem Starttag als gestartet gilt (Test, kommagetrennt; leer = niemand)",
+          "options": {
+            "defaultValue": ""
+          }
+        },
         "pkMeilensteine": {
           "type": "text",
           "required": false,

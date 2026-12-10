@@ -137,6 +137,30 @@ class PunkteService
         return date('c');
     }
 
+    /** Start des Punktspiels (pkStart, JJJJ-MM-TT). Davor: Voranmeldung mit Mitgliederpreis, aber ohne Punkte. */
+    public function startZeit(): int
+    {
+        $s = trim((string)$this->cfg('pkStart', '2027-01-01'));
+        $t = preg_match('/^\d{4}-\d{2}-\d{2}$/', $s) ? strtotime($s . ' 00:00:00') : false;
+        return $t ? (int)$t : 0;
+    }
+
+    /** Ist das Punktspiel zum Zeitpunkt $zeit (Standard: jetzt) gestartet? Kontakte aus pkStartTester gelten immer als gestartet. */
+    public function gestartet(int $contactId = 0, int $zeit = 0): bool
+    {
+        if (($zeit > 0 ? $zeit : time()) >= $this->startZeit()) {
+            return true;
+        }
+        if ($contactId > 0) {
+            foreach (explode(',', (string)$this->cfg('pkStartTester', '')) as $x) {
+                if ((int)trim($x) === $contactId) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     /* ---------------- Datenbank ---------------- */
 
     /** Buchungen je Kontakt/Konto innerhalb einer Anfrage zwischengespeichert (wird bei jedem Schreiben geleert). */
@@ -255,7 +279,7 @@ class PunkteService
     /** Willkommenspunkte (einmal je Kontakt). */
     public function willkommen(int $contactId): void
     {
-        if (!$this->teilnehmer($contactId) || $this->welcome() <= 0) {
+        if (!$this->teilnehmer($contactId) || $this->welcome() <= 0 || !$this->gestartet($contactId)) {
             return;
         }
         if ($this->findRef($contactId, 'willkommen') !== null) {
@@ -276,7 +300,7 @@ class PunkteService
             return true;
         }
         $email = trim($email);
-        if ($email === '' || $this->newsletterPunkte() <= 0 || !$this->teilnehmer($contactId)) {
+        if ($email === '' || $this->newsletterPunkte() <= 0 || !$this->teilnehmer($contactId) || !$this->gestartet($contactId)) {
             return false;
         }
         $ok = false;
@@ -435,7 +459,7 @@ class PunkteService
                 }
                 continue;
             }
-            if ($heute >= $tag && $heute - $tag <= 30 * 86400 && $this->geburtstagPunkte() > 0 && $frueh > 0 && $tag >= $frueh) {
+            if ($heute >= $tag && $heute - $tag <= 30 * 86400 && $this->geburtstagPunkte() > 0 && $frueh > 0 && $tag >= $frueh && $this->gestartet($contactId, (int)$tag)) {
                 $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->geburtstagPunkte(), 'status' => 'frei',
                     'ref' => $ref, 'text' => 'Alles Gute zum Geburtstag!']);
                 if ($jahr === (int)date('Y')) {
@@ -460,7 +484,7 @@ class PunkteService
         if ($gebucht) {
             $this->profilAuffaellig($contactId, $n);
         }
-        if (!$gebucht && $n >= 6 && $this->profilPunkte() > 0) {
+        if (!$gebucht && $n >= 6 && $this->profilPunkte() > 0 && $this->gestartet($contactId)) {
             $this->book(['contactId' => $contactId, 'art' => 'aktion', 'punkte' => $this->profilPunkte(), 'status' => 'frei',
                 'ref' => 'profil', 'text' => 'Profil vervollständigt']);
             $gebucht = true;
@@ -708,6 +732,9 @@ class PunkteService
         $created = (string)($o['createdAt'] ?? $this->now());
         if (!$test && !empty($tn['seit']) && strtotime($created) < strtotime((string)$tn['seit'])) {
             return ['skip' => 'vor Anmeldung'];
+        }
+        if (!$test && !$this->gestartet($cid, (int)strtotime($created))) {
+            return ['skip' => 'vor Start'];
         }
         $this->codesPruefen($cid, $orderId);
         $ref = 'kauf:' . $orderId;
@@ -1271,8 +1298,16 @@ class PunkteService
             }
         }
         if ($last === 0) {
-            $tn = $this->punktspiel->anmeldung($contactId);
-            $last = !empty($tn['seit']) ? strtotime((string)$tn['seit']) : 0;
+            // noch kein Einkauf: Frist ab der letzten Gutschrift, ersatzweise ab der Anmeldung
+            foreach ($list as $b) {
+                if ($b->status === 'frei' && $b->punkte > 0) {
+                    $last = max($last, (int)strtotime($b->createdAt));
+                }
+            }
+            if ($last === 0) {
+                $tn = $this->punktspiel->anmeldung($contactId);
+                $last = !empty($tn['seit']) ? strtotime((string)$tn['seit']) : 0;
+            }
         }
         if ($last <= 0 || $stand <= 0) {
             return;
@@ -1399,7 +1434,10 @@ class PunkteService
             'stufe' => $this->stufeKonto($contactId, $list),
             'tippspiel' => $this->tippKonto($contactId),
             'rueckblick' => $this->rueckblick($contactId, $list, $tn, $rueckblick),
-            'einloesbarEuro' => $frei >= self::AB_PUNKTE && $this->ersterKauf($contactId) ? min($this->hoechsteStufe(), (int)(floor($frei / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
+            'einloesbar' => $this->einloesbar($contactId),
+            'einloesbarEuro' => $this->einloesbar($contactId) >= self::AB_PUNKTE ? min($this->hoechsteStufe(), (int)(floor($this->einloesbar($contactId) / 100 / self::SCHRITT) * self::SCHRITT)) : 0,
+            'gestartet' => $this->gestartet($contactId),
+            'start' => date('Y-m-d', $this->startZeit()),
         ];
     }
 
@@ -2716,6 +2754,29 @@ class PunkteService
         return false;
     }
 
+    /**
+     * Einloesbare Punkte: nach dem ersten freigeschalteten Einkauf alle freien Punkte. Davor nur die Zusatzpunkte
+     * fuer Anmeldung, Newsletter, Geburtstag und Profil (abzueglich schon eingeloester oder abgezogener Punkte).
+     */
+    public function einloesbar(int $contactId): int
+    {
+        $frei = $this->freieSumme($contactId);
+        if ($this->ersterKauf($contactId)) {
+            return max(0, $frei);
+        }
+        $sofort = 0;
+        foreach ($this->buchungen($contactId) as $b) {
+            if ($b->status !== 'frei') {
+                continue;
+            }
+            $ref = (string)$b->ref;
+            if ($b->punkte < 0 || in_array($ref, ['willkommen', 'newsletter', 'profil'], true) || strpos($ref, 'geburtstag:') === 0) {
+                $sofort += $b->punkte;
+            }
+        }
+        return max(0, min($frei, $sofort));
+    }
+
     private function freieSumme(int $contactId): int
     {
         $sum = 0;
@@ -2756,9 +2817,6 @@ class PunkteService
         if ($euro < self::SCHRITT || $euro % self::SCHRITT !== 0) {
             return ['fehler' => 'Eingelöst wird in Schritten von 5 €.'];
         }
-        if (!$this->ersterKauf($contactId)) {
-            return ['fehler' => 'Einlösen kannst du nach deinem ersten freigeschalteten Einkauf.'];
-        }
         $this->codesPruefen($contactId, 0);
         $alt = '';
         if ($warenkorb) {
@@ -2777,9 +2835,11 @@ class PunkteService
         if ($alt !== '') {
             $this->zuruecknehmen($contactId, $alt, true);
         }
-        $stand = $this->freieSumme($contactId);
+        $stand = $this->einloesbar($contactId);
         if ($stand < self::AB_PUNKTE || $stand < $euro * 100) {
-            return ['fehler' => 'Dafür reichen deine Punkte nicht (' . $stand . ' Punkte).'];
+            return ['fehler' => $this->ersterKauf($contactId)
+                ? 'Dafür reichen deine Punkte nicht (' . $stand . ' Punkte).'
+                : 'Dafür reichen deine einlösbaren Punkte nicht (' . $stand . ' Punkte). Vor dem ersten freigeschalteten Einkauf sind nur die Punkte für Anmeldung, Newsletter, Geburtstag und Profil einlösbar.'];
         }
         $info = [];
         $kid = $this->kampagne($euro, $info);
