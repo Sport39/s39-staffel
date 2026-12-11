@@ -4,6 +4,7 @@ namespace S39Staffel\Services;
 
 use Plenty\Plugin\Application;
 use Plenty\Plugin\ConfigRepository;
+use Plenty\Plugin\CachingRepository;
 use Plenty\Plugin\Log\Loggable;
 use Plenty\Modules\Basket\Contracts\BasketRepositoryContract;
 use Plenty\Modules\Basket\Contracts\BasketItemRepositoryContract;
@@ -38,6 +39,13 @@ class StaffelService
     private static $ctx = null;
     /** @var array|null Warenkorb-Positionen (Cache je Request fuer die Before-Events) */
     private static $items = null;
+    /** @var array Je Request: variationId => hat die Variante ueberhaupt Staffelpreise? */
+    private static $staffelCache = [];
+    /** Menge, bei der die guenstigste Staffel sicher erreicht ist */
+    const MAX_QTY = 100000;
+    /** Minuten, die das Ergebnis "keine Staffel" ueber Requests hinweg gilt */
+    const STAFFEL_CACHE_MIN = 60;
+
     /** @var string Fingerabdruck des zuletzt geprueften Warenkorbs (Plenty feuert je Aenderung viele Events) */
     private static $checked = '';
 
@@ -251,6 +259,11 @@ class StaffelService
                 continue;
             }
             foreach ($g['items'] as $bi) {
+                if (!(bool)$bi->useGivenPrice && !$this->hasStaffel($bi)) {
+                    // Fester Preis ohne Staffel (z. B. Teamshop-Artikel): nichts zu rechnen
+                    $log[] = 'Artikel ' . $key . ' | ' . $bi->id . ':' . $bi->variationId . ' | ohne Staffel';
+                    continue;
+                }
                 $target = $this->priceForQuantity($bi, $qty);
                 $own = $this->priceForQuantity($bi, (float)$bi->quantity);
                 $wantGiven = $target !== null && $own !== null && $target < $own - 0.005;
@@ -293,6 +306,12 @@ class StaffelService
                 $basketItem->useGivenPrice = true;
                 $basketItem->price = $promo;
             }
+            return;
+        }
+        if (!$this->hasStaffel($basketItem)) {
+            // Variante hat keine Staffelpreise: Plenty rechnet normal, Warenkorb nicht durchsuchen
+            $basketItem->useGivenPrice = false;
+            $basketItem->givenPrice = 0;
             return;
         }
         $qty = (float)$basketItem->quantity;
@@ -494,6 +513,43 @@ class StaffelService
             'plentyId' => $app->getPlentyId(),
         ];
         return self::$ctx;
+    }
+
+    /**
+     * Hat die Variante ueberhaupt Staffelpreise? Vergleicht den Preis bei Menge 1 mit dem
+     * bei sehr grosser Menge. "Keine Staffel" wird je Kontext fuer STAFFEL_CACHE_MIN Minuten
+     * gemerkt, damit Artikel mit festem Preis (z. B. Teamshop) den Warenkorb nicht bremsen.
+     * Im Zweifel (Preis nicht ermittelbar) wird wie bisher gerechnet.
+     */
+    private function hasStaffel(BasketItem $bi): bool
+    {
+        $vid = (int)$bi->variationId;
+        if (array_key_exists($vid, self::$staffelCache)) {
+            return self::$staffelCache[$vid];
+        }
+        $cache = null;
+        $ckey = '';
+        try {
+            $c = $this->context();
+            $ckey = 's39staffel_nostaffel_' . $vid . '_' . $c['classId'] . '_' . $c['countryId'] . '_' . $c['currency'] . '_' . $c['plentyId'] . '_' . $c['referrerId'];
+            /** @var CachingRepository $cache */
+            $cache = pluginApp(CachingRepository::class);
+            if ($cache->has($ckey)) {
+                return self::$staffelCache[$vid] = false;
+            }
+        } catch (\Throwable $e) {
+            $cache = null;
+        }
+        $one = $this->priceForQuantity($bi, 1.0);
+        $many = $this->priceForQuantity($bi, (float)self::MAX_QTY);
+        $has = $one === null || $many === null || $many < $one - 0.005;
+        if (!$has && $cache !== null) {
+            try {
+                $cache->put($ckey, 1, self::STAFFEL_CACHE_MIN);
+            } catch (\Throwable $e) {
+            }
+        }
+        return self::$staffelCache[$vid] = $has;
     }
 
     private function priceForQuantity(BasketItem $bi, float $quantity)
