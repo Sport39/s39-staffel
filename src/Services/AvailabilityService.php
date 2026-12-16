@@ -293,9 +293,11 @@ class AvailabilityService
     private function checkVariation(int $vid)
     {
         $this->stats['varianten']++;
-        $var = $this->variations->show($vid, [], 'de');
-        $va = $this->asArray($var);
-        $current = $this->availabilityOf($var);
+        $va = $this->loadVariation($vid);
+        if (!$va) {
+            throw new \Exception('Variante ' . $vid . ' nicht ladbar');
+        }
+        $current = (int)($va['availability'] ?? 0);
         $own = $this->availOwn();
         $supplier = $this->availSupplier();
         if ($current !== $own && $current !== $supplier) {
@@ -323,6 +325,68 @@ class AvailabilityService
         }
     }
 
+    /** @var string|null Welcher Ladeweg fuer Varianten funktioniert (findById, search, show) */
+    private $ladeweg = null;
+
+    /** Variante als Array laden; probiert findById, Varianten-Suche und show (Rueckgabe leer, wenn nichts klappt). */
+    private function loadVariation(int $vid, bool $mitKategorien = false, array &$protokoll = null): array
+    {
+        $wege = $this->ladeweg ? [$this->ladeweg] : ['findById', 'search', 'show'];
+        foreach ($wege as $weg) {
+            try {
+                $a = [];
+                if ($weg === 'findById') {
+                    $a = $this->asArray($this->variations->findById($vid));
+                    if ($mitKategorien && !isset($a['variationCategories'])) {
+                        $a['variationCategories'] = $this->kategorienPerSuche($vid);
+                    }
+                } elseif ($weg === 'search') {
+                    $a = $this->sucheVariante($vid, $mitKategorien);
+                } else {
+                    $a = $this->asArray($this->variations->show($vid, $mitKategorien ? ['variationCategories'] : [], 'de'));
+                }
+                $ok = (int)($a['id'] ?? 0) === $vid;
+                if ($protokoll !== null) {
+                    $protokoll[$weg] = $ok ? ('ok, availability=' . ($a['availability'] ?? 'leer')) : ('leer, Felder: ' . implode(',', array_slice(array_keys($a), 0, 12)));
+                }
+                if ($ok) {
+                    if ($protokoll === null) {
+                        $this->ladeweg = $weg;
+                    }
+                    return $a;
+                }
+            } catch (\Throwable $e) {
+                if ($protokoll !== null) {
+                    $protokoll[$weg] = 'Fehler: ' . $e->getMessage();
+                }
+            }
+        }
+        return [];
+    }
+
+    private function sucheVariante(int $vid, bool $mitKategorien): array
+    {
+        $repo = pluginApp(\Plenty\Modules\Item\Variation\Contracts\VariationSearchRepositoryContract::class);
+        $repo->setFilters(['id' => $vid]);
+        if ($mitKategorien) {
+            $repo->setSearchParams(['with' => ['variationCategories' => null]]);
+        }
+        $res = $repo->search();
+        foreach ($res->getResult() as $row) {
+            $a = is_array($row) ? $row : $this->asArray($row);
+            if ((int)($a['id'] ?? 0) === $vid) {
+                return $a;
+            }
+        }
+        return [];
+    }
+
+    private function kategorienPerSuche(int $vid): array
+    {
+        $a = $this->sucheVariante($vid, true);
+        return $a['variationCategories'] ?? [];
+    }
+
     /** Varianten-Modell als Array (Eigenschaften des Modells sind im Plugin nicht direkt lesbar). */
     private function asArray($var): array
     {
@@ -348,24 +412,33 @@ class AvailabilityService
     {
         $out = ['variante' => $vid, 'modus' => $this->mode(), 'eigenesLager' => $this->ownWarehouse()];
         $this->auth->processUnguarded(function () use ($vid, &$out) {
-            $var = $this->variations->show($vid, [], 'de');
-            $arr = json_decode(json_encode($var), true);
-            $out['availabilityEigenschaft'] = $var->availability ?? null;
-            $out['availabilityFelder'] = is_array($arr) ? array_values(array_filter(array_keys($arr), function ($k) { return stripos($k, 'avail') !== false; })) : [];
-            $out['verfuegbarkeitGelesen'] = $this->availabilityOf($var);
-            $out['eigenerNettoBestand'] = $this->ownNetStock($vid);
-            $this->stock->clearFilters();
-            $this->stock->setFilters(['variationId' => $vid]);
-            $rows = [];
-            foreach ($this->stock->listStock(['warehouseId', 'stockNet', 'variationId'], 1, 20)->getResult() as $r) {
-                $r = is_array($r) ? $r : json_decode(json_encode($r), true);
-                $rows[] = ['lager' => (int)($r['warehouseId'] ?? 0), 'netto' => (float)($r['stockNet'] ?? 0), 'variante' => (int)($r['variationId'] ?? 0)];
-            }
-            $out['bestandJeLager'] = $rows;
+            $prot = [];
+            $va = $this->loadVariation($vid, false, $prot);
+            $out['ladewege'] = $prot;
+            $out['verfuegbarkeitGelesen'] = (int)($va['availability'] ?? 0);
             try {
-                $out['teamshop'] = $this->isTeamshop($this->asArray($var), $vid);
+                $out['eigenerNettoBestand'] = $this->ownNetStock($vid);
             } catch (\Throwable $e) {
-                $out['teamshopFehler'] = $e->getMessage();
+                $out['bestandFehler'] = $e->getMessage();
+            }
+            try {
+                $this->stock->clearFilters();
+                $this->stock->setFilters(['variationId' => $vid]);
+                $rows = [];
+                foreach ($this->stock->listStock(['warehouseId', 'stockNet', 'variationId'], 1, 20)->getResult() as $r) {
+                    $r = is_array($r) ? $r : $this->asArray($r);
+                    $rows[] = ['lager' => (int)($r['warehouseId'] ?? 0), 'netto' => (float)($r['stockNet'] ?? 0), 'variante' => (int)($r['variationId'] ?? 0)];
+                }
+                $out['bestandJeLager'] = $rows;
+            } catch (\Throwable $e) {
+                $out['listeFehler'] = $e->getMessage();
+            }
+            if ($va) {
+                try {
+                    $out['teamshop'] = $this->isTeamshop($va, $vid);
+                } catch (\Throwable $e) {
+                    $out['teamshopFehler'] = $e->getMessage();
+                }
             }
         });
         return $out;
@@ -407,7 +480,7 @@ class AvailabilityService
 
     private function hasTeamshopCategory(int $vid, array $cats): bool
     {
-        $v = $this->asArray($this->variations->show($vid, ['variationCategories'], 'de'));
+        $v = $this->loadVariation($vid, true);
         $list = $v['variationCategories'] ?? ($v['variation_categories'] ?? []);
         if (!is_array($list)) {
             $list = [];
