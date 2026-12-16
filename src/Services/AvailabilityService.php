@@ -435,6 +435,13 @@ class AvailabilityService
             }
             if ($va) {
                 try {
+                    $kats = $this->variationCategoryIds($vid);
+                    $main = (int)($va['mainVariationId'] ?? 0);
+                    if (!$kats && $main > 0) {
+                        $kats = $this->variationCategoryIds($main);
+                    }
+                    $out['kategorien'] = $kats;
+                    $out['kategorienUnterTeamshop'] = array_values(array_filter($kats, function ($c) { return $this->kategorieUnterTeamshop((int)$c); }));
                     $out['teamshop'] = $this->isTeamshop($va, $vid);
                 } catch (\Throwable $e) {
                     $out['teamshopFehler'] = $e->getMessage();
@@ -458,10 +465,12 @@ class AvailabilityService
 
     /* ---------------- Teamshop (bedruckt) ---------------- */
 
+    /** @var array<int,bool> Kategorie -> liegt unter einer Teamshop-Wurzel */
+    private $katUnterTeamshop = [];
+
     private function isTeamshop(array $va, int $vid): bool
     {
-        $cats = $this->teamshopCategories();
-        if (empty($cats)) {
+        if (empty($this->teamshopRoots())) {
             return false;
         }
         $id = (int)($va['id'] ?? 0) ?: $vid;
@@ -469,57 +478,99 @@ class AvailabilityService
         if (isset($this->mainTeamshop[$mainId])) {
             return $this->mainTeamshop[$mainId];
         }
-        $found = $this->hasTeamshopCategory($id, $cats);
+        $found = $this->hasTeamshopCategory($id);
         if (!$found && $mainId !== $id) {
             // Kategorien werden meist von der Hauptvariante geerbt
-            $found = $this->hasTeamshopCategory($mainId, $cats);
+            $found = $this->hasTeamshopCategory($mainId);
         }
         $this->mainTeamshop[$mainId] = $found;
         return $found;
     }
 
-    private function hasTeamshopCategory(int $vid, array $cats): bool
+    /** Kategorie-IDs einer Variante (Varianten-Kategorien, sonst Varianten-Suche). @return int[] */
+    private function variationCategoryIds(int $vid): array
     {
-        $v = $this->loadVariation($vid, true);
-        $list = $v['variationCategories'] ?? ($v['variation_categories'] ?? []);
-        if (!is_array($list)) {
-            $list = [];
+        $ids = [];
+        try {
+            $repo = pluginApp(\Plenty\Modules\Item\VariationCategory\Contracts\VariationCategoryRepositoryContract::class);
+            foreach ($this->asArrayList($repo->findByVariationId($vid)) as $vc) {
+                $cid = (int)($vc['categoryId'] ?? 0);
+                if ($cid > 0) {
+                    $ids[$cid] = true;
+                }
+            }
+        } catch (\Throwable $e) {
+            // weiter mit der Suche
         }
-        foreach ($list as $vc) {
-            $cid = (int)(is_array($vc) ? ($vc['categoryId'] ?? 0) : ($vc->categoryId ?? 0));
-            if (isset($cats[$cid])) {
+        if (!$ids) {
+            try {
+                foreach ($this->asArrayList($this->kategorienPerSuche($vid)) as $vc) {
+                    $cid = (int)($vc['categoryId'] ?? 0);
+                    if ($cid > 0) {
+                        $ids[$cid] = true;
+                    }
+                }
+            } catch (\Throwable $e) {
+                // keine Kategorien lesbar
+            }
+        }
+        return array_keys($ids);
+    }
+
+    private function asArrayList($x): array
+    {
+        $a = is_array($x) ? $x : json_decode(json_encode($x), true);
+        if (!is_array($a)) {
+            return [];
+        }
+        $out = [];
+        foreach ($a as $row) {
+            $out[] = is_array($row) ? $row : $this->asArray($row);
+        }
+        return $out;
+    }
+
+    private function hasTeamshopCategory(int $vid): bool
+    {
+        foreach ($this->variationCategoryIds($vid) as $cid) {
+            if ($this->kategorieUnterTeamshop($cid)) {
                 return true;
             }
         }
         return false;
     }
 
-    /** @return array<int,bool> */
-    private function teamshopCategories(): array
+    /** Liegt die Kategorie (oder ein Elternteil) unter einer Teamshop-Wurzel? Laeuft ueber die Elternkette. */
+    private function kategorieUnterTeamshop(int $cid): bool
     {
-        if ($this->teamshopCats !== null) {
-            return $this->teamshopCats;
+        if (isset($this->katUnterTeamshop[$cid])) {
+            return $this->katUnterTeamshop[$cid];
         }
-        $this->teamshopCats = [];
-        $queue = $this->teamshopRoots();
-        while (!empty($queue)) {
-            $id = array_shift($queue);
-            if (isset($this->teamshopCats[$id])) {
-                continue;
+        $roots = array_flip($this->teamshopRoots());
+        $kette = [];
+        $aktuell = $cid;
+        $ergebnis = false;
+        for ($n = 0; $n < 12 && $aktuell > 0; $n++) {
+            if (isset($this->katUnterTeamshop[$aktuell])) {
+                $ergebnis = $this->katUnterTeamshop[$aktuell];
+                break;
             }
-            $this->teamshopCats[$id] = true;
+            $kette[] = $aktuell;
+            if (isset($roots[$aktuell])) {
+                $ergebnis = true;
+                break;
+            }
             try {
-                foreach ($this->categories->getChildren($id, 'de') as $child) {
-                    $cid = (int)(is_array($child) ? ($child['id'] ?? 0) : ($child->id ?? 0));
-                    if ($cid > 0 && !isset($this->teamshopCats[$cid])) {
-                        $queue[] = $cid;
-                    }
-                }
+                $k = $this->asArray($this->categories->get($aktuell, 'de'));
             } catch (\Throwable $e) {
-                // Kategorie ohne Kinder oder nicht lesbar
+                $k = [];
             }
+            $aktuell = (int)($k['parentCategoryId'] ?? ($k['parent_category_id'] ?? 0));
         }
-        return $this->teamshopCats;
+        foreach ($kette as $k) {
+            $this->katUnterTeamshop[$k] = $ergebnis;
+        }
+        return $ergebnis;
     }
 
     /* ---------------- Stand im Plugin-Speicher ---------------- */
