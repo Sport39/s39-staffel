@@ -294,6 +294,7 @@ class AvailabilityService
     {
         $this->stats['varianten']++;
         $var = $this->variations->show($vid, [], 'de');
+        $va = $this->asArray($var);
         $current = $this->availabilityOf($var);
         $own = $this->availOwn();
         $supplier = $this->availSupplier();
@@ -302,7 +303,7 @@ class AvailabilityService
         }
 
         $target = $this->ownNetStock($vid) > 0 ? $own : $supplier;
-        if ($target === $own && $this->isTeamshop($var)) {
+        if ($target === $own && $this->isTeamshop($va, $vid)) {
             $target = $supplier; // bedruckte Artikel immer 3-21 Werktage
         }
         if ($target === $current) {
@@ -310,9 +311,9 @@ class AvailabilityService
         }
 
         $this->stats[$target === $own ? 'auf1' : 'auf2']++;
-        $info = ['variationId' => $vid, 'itemId' => (int)$var->itemId, 'von' => $current, 'auf' => $target];
+        $info = ['variationId' => $vid, 'itemId' => (int)($va['itemId'] ?? 0), 'von' => $current, 'auf' => $target];
         if (count($this->beispiele) < 30) {
-            $this->beispiele[] = ['variante' => $vid, 'artikel' => (int)$var->itemId, 'nummer' => (string)($var->number ?? ''), 'von' => $current, 'auf' => $target];
+            $this->beispiele[] = ['variante' => $vid, 'artikel' => (int)($va['itemId'] ?? 0), 'nummer' => (string)($va['number'] ?? ''), 'von' => $current, 'auf' => $target];
         }
         if ($this->mode() === 'umstellen') {
             $this->variations->update(['availability' => $target], $vid);
@@ -320,6 +321,13 @@ class AvailabilityService
         } else {
             $this->getLogger(self::PLUGIN)->info('S39Staffel::log.availCheck', $info);
         }
+    }
+
+    /** Varianten-Modell als Array (Eigenschaften des Modells sind im Plugin nicht direkt lesbar). */
+    private function asArray($var): array
+    {
+        $a = json_decode(json_encode($var), true);
+        return is_array($a) ? $a : [];
     }
 
     /** Verfuegbarkeit robust lesen (Modell-Eigenschaft oder Array-Feld). */
@@ -354,7 +362,11 @@ class AvailabilityService
                 $rows[] = ['lager' => (int)($r['warehouseId'] ?? 0), 'netto' => (float)($r['stockNet'] ?? 0), 'variante' => (int)($r['variationId'] ?? 0)];
             }
             $out['bestandJeLager'] = $rows;
-            $out['teamshop'] = $this->isTeamshop($var);
+            try {
+                $out['teamshop'] = $this->isTeamshop($this->asArray($var), $vid);
+            } catch (\Throwable $e) {
+                $out['teamshopFehler'] = $e->getMessage();
+            }
         });
         return $out;
     }
@@ -373,18 +385,19 @@ class AvailabilityService
 
     /* ---------------- Teamshop (bedruckt) ---------------- */
 
-    private function isTeamshop($var): bool
+    private function isTeamshop(array $va, int $vid): bool
     {
         $cats = $this->teamshopCategories();
         if (empty($cats)) {
             return false;
         }
-        $mainId = (int)($var->mainVariationId ?: $var->id);
+        $id = (int)($va['id'] ?? 0) ?: $vid;
+        $mainId = (int)($va['mainVariationId'] ?? 0) ?: $id;
         if (isset($this->mainTeamshop[$mainId])) {
             return $this->mainTeamshop[$mainId];
         }
-        $found = $this->hasTeamshopCategory((int)$var->id, $cats);
-        if (!$found && $mainId !== (int)$var->id) {
+        $found = $this->hasTeamshopCategory($id, $cats);
+        if (!$found && $mainId !== $id) {
             // Kategorien werden meist von der Hauptvariante geerbt
             $found = $this->hasTeamshopCategory($mainId, $cats);
         }
@@ -394,12 +407,8 @@ class AvailabilityService
 
     private function hasTeamshopCategory(int $vid, array $cats): bool
     {
-        $v = $this->variations->show($vid, ['variationCategories'], 'de');
-        $list = $v->variationCategories ?? [];
-        if (is_object($list)) {
-            // Collection/Modelle in ein einfaches Array wandeln (method_exists ist in Plugins nicht erlaubt)
-            $list = json_decode(json_encode($list), true);
-        }
+        $v = $this->asArray($this->variations->show($vid, ['variationCategories'], 'de'));
+        $list = $v['variationCategories'] ?? ($v['variation_categories'] ?? []);
         if (!is_array($list)) {
             $list = [];
         }
