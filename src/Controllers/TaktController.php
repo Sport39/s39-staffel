@@ -17,6 +17,9 @@ class TaktController extends Controller
             if ((string)$request->get('nur', '') === 'stand') {
                 return $response->json(['stand' => $takt->stand()]);
             }
+            if ((string)$request->get('nur', '') === 'lieferzeit' && (int)$request->get('probe', 0) > 0) {
+                return $response->json(['probe' => pluginApp(AvailabilityService::class)->probe((int)$request->get('probe', 0))]);
+            }
             if ((string)$request->get('nur', '') === 'lieferzeit') {
                 return $response->json(['lieferzeit' => pluginApp(AvailabilityService::class)->pruefbericht()]);
             }

@@ -294,7 +294,7 @@ class AvailabilityService
     {
         $this->stats['varianten']++;
         $var = $this->variations->show($vid, [], 'de');
-        $current = (int)$var->availability;
+        $current = $this->availabilityOf($var);
         $own = $this->availOwn();
         $supplier = $this->availSupplier();
         if ($current !== $own && $current !== $supplier) {
@@ -320,6 +320,43 @@ class AvailabilityService
         } else {
             $this->getLogger(self::PLUGIN)->info('S39Staffel::log.availCheck', $info);
         }
+    }
+
+    /** Verfuegbarkeit robust lesen (Modell-Eigenschaft oder Array-Feld). */
+    private function availabilityOf($var): int
+    {
+        $v = $var->availability ?? null;
+        if ($v === null || $v === '' || (int)$v === 0) {
+            $arr = json_decode(json_encode($var), true);
+            if (is_array($arr)) {
+                $v = $arr['availability'] ?? ($arr['availabilityId'] ?? ($arr['availability_id'] ?? 0));
+            }
+        }
+        return (int)$v;
+    }
+
+    /** Diagnose fuer eine Variante: /rest/s39staffel/takt?nur=lieferzeit&probe=<Varianten-ID> (aendert nichts). */
+    public function probe(int $vid): array
+    {
+        $out = ['variante' => $vid, 'modus' => $this->mode(), 'eigenesLager' => $this->ownWarehouse()];
+        $this->auth->processUnguarded(function () use ($vid, &$out) {
+            $var = $this->variations->show($vid, [], 'de');
+            $arr = json_decode(json_encode($var), true);
+            $out['availabilityEigenschaft'] = $var->availability ?? null;
+            $out['availabilityFelder'] = is_array($arr) ? array_values(array_filter(array_keys($arr), function ($k) { return stripos($k, 'avail') !== false; })) : [];
+            $out['verfuegbarkeitGelesen'] = $this->availabilityOf($var);
+            $out['eigenerNettoBestand'] = $this->ownNetStock($vid);
+            $this->stock->clearFilters();
+            $this->stock->setFilters(['variationId' => $vid]);
+            $rows = [];
+            foreach ($this->stock->listStock(['warehouseId', 'stockNet', 'variationId'], 1, 20)->getResult() as $r) {
+                $r = is_array($r) ? $r : json_decode(json_encode($r), true);
+                $rows[] = ['lager' => (int)($r['warehouseId'] ?? 0), 'netto' => (float)($r['stockNet'] ?? 0), 'variante' => (int)($r['variationId'] ?? 0)];
+            }
+            $out['bestandJeLager'] = $rows;
+            $out['teamshop'] = $this->isTeamshop($var);
+        });
+        return $out;
     }
 
     private function ownNetStock(int $vid): float
